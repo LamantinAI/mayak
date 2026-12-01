@@ -7,6 +7,7 @@ import argparse
 import ast
 import json
 import os
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -175,6 +176,32 @@ def _coverage(start: str, paths: set[str], report: Path, uv: str, tool: str) -> 
     return 0
 
 
+# The first of three probes that fails names why Docker E2E cannot run: binary, daemon, Compose.
+# Decided before any stage runs; a failed E2E run is never re-read to guess that it was blocked.
+def _docker_blocker() -> str | None:
+    if not shutil.which("docker"):
+        return "docker is not installed"
+    for command, reason in (
+        (("docker", "info"), "docker daemon is unreachable"),
+        (("docker", "compose", "version"), "docker compose is unavailable"),
+    ):
+        try:
+            if subprocess.run(command, capture_output=True, timeout=10).returncode:
+                return reason
+        except subprocess.TimeoutExpired:
+            return reason
+    return None
+
+
+# A coverage verdict from a report older than the change would be a PASS nobody measured.
+def _stale_report(report: Path, paths: set[str]) -> str | None:
+    changed = [Path(path) for path in paths if Path(path).is_file()]
+    newest = max(changed, key=lambda path: path.stat().st_mtime, default=None)
+    if not report.is_file() or (newest and newest.stat().st_mtime > report.stat().st_mtime):
+        return str(newest or "the change")
+    return None
+
+
 def _preflight_database() -> int:
     """Read-only migration and PostgreSQL preflight before full verify runs expensive stages."""
     from scripts.validate_migrations import (
@@ -240,6 +267,16 @@ def main() -> int:
         scope = f"change since {base} ({'explicit' if args.base else 'auto'} base)"
     print(f"verify: scope: {scope}", flush=True)
     report = Path("coverage.xml")
+    wants_e2e = args.e2e or unknown_change or _needs_e2e(paths)
+    blocker = None if args.coverage_only or not wants_e2e else _docker_blocker()
+    if blocker:
+        print(f"verify: test-e2e: BLOCKED ({blocker}) — the remaining stages still run", flush=True)
+    if args.coverage_only and (stale := _stale_report(report, paths)):
+        print(
+            f"verify: diff-coverage: BLOCKED (coverage.xml is missing or older than {stale}; "
+            "run make gate-tests)"
+        )
+        return 3
     env = os.environ | {
         "STRICT_GENERATED": "1",
         "STRICT_RUFF": "1",
@@ -265,7 +302,13 @@ def main() -> int:
         return status
     if args.coverage_only:
         return 0
-    if args.e2e or unknown_change or _needs_e2e(paths):
+    if blocker:
+        print(
+            f"verify: BLOCKED — Docker E2E was required and did not run ({blocker}); "
+            "the executed stages passed"
+        )
+        return 3
+    if wants_e2e:
         status = subprocess.call(("make", "--no-print-directory", "test-e2e"), env=env)
         if status:
             print("verify: FAIL — Docker E2E")

@@ -306,7 +306,9 @@ class TestThePreviousReleaseCheck:
         missing = f'kind = "image"\nimage = "{releases.registry}@sha256:{"0" * 64}"\n'
         code, (verdict, *_) = _check(releases.nullable, missing, releases)
         assert code == 3
-        assert verdict.startswith(f"previous-release: BLOCKED (cannot get image {releases.registry}")
+        assert verdict.startswith(
+            f"previous-release: BLOCKED (cannot get image {releases.registry}"
+        )
 
         unreachable = "unix:///nonexistent/docker.sock"
         code, (verdict, *_) = _check(
