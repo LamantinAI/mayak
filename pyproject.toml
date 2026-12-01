@@ -225,6 +225,11 @@ enable_error_code = [
 [tool.coverage.run]
 source = ["project"]
 branch = true
+# Lines a test reaches only through a subprocess — `python -m project...`, or sh calling
+# `uv run python -m ...` — counted as Missing without this, measured with coverage 7.15.4 and
+# pytest-cov 7.1.0, which no longer carries subprocess support of its own. `source` resolves to this
+# checkout's absolute path, so a process of another checkout adds no hits here. docs/releases/1.3.5.md.
+patch = ["subprocess"]
 omit = [
     "alembic/versions/*",
     "project/infrastructure/persistence/orm_models.py",

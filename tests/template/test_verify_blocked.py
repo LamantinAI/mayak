@@ -234,3 +234,26 @@ class TestCoverageReportMustBeFresh:
 
         assert code == 0
         assert not any("BLOCKED" in line for line in lines)
+
+
+# The hint is printed only beside a diff-coverage failure, never on a pass.
+@pytest.mark.unit
+@pytest.mark.parametrize(("status", "hinted"), [(1, True), (0, False)])
+def test_a_coverage_failure_names_lines_run_only_in_a_subprocess(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    hinted: bool,
+) -> None:
+    from scripts import verify_change
+
+    def fake_call(command: tuple[str, ...], **kwargs: object) -> int:
+        receipt = next(arg for arg in command if arg.startswith("json:")).removeprefix("json:")
+        Path(receipt).write_text('{"total_num_lines": 0}', encoding="utf-8")
+        return status
+
+    monkeypatch.setattr(verify_change.subprocess, "call", fake_call)
+    verify_change._coverage("HEAD", {"project/a.py"}, tmp_path / "coverage.xml", "uv", "dc")
+
+    assert ("subprocess" in capsys.readouterr().out) is hinted

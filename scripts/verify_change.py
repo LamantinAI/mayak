@@ -164,6 +164,10 @@ def _coverage(start: str, paths: set[str], report: Path, uv: str, tool: str) -> 
         )
         if status:
             print("verify: diff-coverage: FAIL")
+            print(
+                "verify: hint: a line run only in a subprocess is measured when the child inherits "
+                "the test's environment and exits normally; one in a container is not"
+            )
             return status
         totals = json.loads(receipt.read_text(encoding="utf-8"))
         lines = totals["total_num_lines"]
