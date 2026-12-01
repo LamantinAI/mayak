@@ -72,7 +72,8 @@ next file supplies; it formats what you changed. `make quality-gates` once the s
    ```
 
    Refuses to start when the database is behind head. Read the generated file before trusting it,
-   `make migrate` again.
+   `make migrate` again. While the previous release is still in service a migration only expands
+   the schema; see `docs/recipes/release-and-rollback.md`.
 
    **Without a database** — write the revision by hand, modelled on
    `alembic/versions/7300d4656a8d_add_updated_at_to_reference_tasks.py`, and check it offline with

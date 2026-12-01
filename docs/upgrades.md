@@ -72,6 +72,11 @@ default startup behaviour changes: omitting `APP_STARTUP_MODE` keeps `migrate-an
    without DDL privileges. Defer contract/destructive DDL to a subsequent release after `N-1` is
    retired.
 
+The same rule covers any image that migrates on start, not only Mayak `v1.3.2`: a service's own
+release whose start command runs `alembic upgrade head` (`make run-local`, a `run_service.sh` that
+migrates, the default `migrate-and-serve`) is such an image, and is the `N-1` that needs a
+foundation release first — `docs/recipes/release-and-rollback.md`.
+
 **Readiness boundary and traffic gate:** `/health/ready` returns `200` (`healthy`) when
 `alembic_version` contains a revision unknown to the running image so `N-1` replicas stay in
 rotation during Step 2. Readiness therefore **does not prove** that the connected database belongs
