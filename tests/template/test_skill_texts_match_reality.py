@@ -561,3 +561,17 @@ class TestEveryCommandTheDocumentsNameExists:
 
         for command in ("quality-gates", "init-project", "refresh-agent-docs"):
             assert command in named
+
+    # A recipe an agent is sent to is a path it will open; a renamed recipe left behind in the
+    # rules reads as a missing instruction rather than a typo.
+    @pytest.mark.unit
+    def test_every_recipe_the_documents_name_exists(self) -> None:
+        named = {
+            match.group(0)
+            for document in (*_AGENT_FACING_DOCUMENTS, _REPO_ROOT / "README.md")
+            for match in re.finditer(r"docs/recipes/[a-z0-9-]+\.md", document.read_text("utf-8"))
+        }
+
+        assert "docs/recipes/release-and-rollback.md" in named
+        assert [path for path in sorted(named) if not (_REPO_ROOT / path).is_file()] == []
+        assert {"serve", "migrate", "run-local"} <= set(_targets_named_in_prose())
