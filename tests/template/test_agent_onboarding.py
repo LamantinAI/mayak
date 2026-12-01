@@ -311,6 +311,7 @@ def test_clean_project_without_integration_base_runs_routes_and_image(
         return 0
 
     monkeypatch.setattr(verify_change, "_preflight_database", lambda: 0)
+    monkeypatch.setattr(verify_change, "_docker_blocker", lambda: None)
     monkeypatch.setattr(verify_change.subprocess, "call", fake_call)
     monkeypatch.setattr(verify_change, "unexercised_handlers", lambda report: (2, []))
 
@@ -383,6 +384,7 @@ def test_verify_reports_the_current_commit_and_actual_uncommitted_paths(
     )
     monkeypatch.setattr(verify_change, "_check_routes", lambda report: 0)
     monkeypatch.setattr(verify_change, "_coverage", lambda *args: 0)
+    monkeypatch.setattr(verify_change, "_stale_report", lambda *args: None)
 
     assert verify_change.main() == 0
     change = capsys.readouterr().out.splitlines()[0]
@@ -410,9 +412,11 @@ def _verify(
 
     monkeypatch.setattr("sys.argv", ["verify_change", "--diff-cover", "diff-cover", *arguments])
     monkeypatch.setattr(verify_change, "_preflight_database", lambda: 0)
+    monkeypatch.setattr(verify_change, "_docker_blocker", lambda: None)
     monkeypatch.setattr(verify_change.subprocess, "call", fake_call)
     monkeypatch.setattr(verify_change, "unexercised_handlers", lambda report: (2, []))
     monkeypatch.setattr(verify_change, "_coverage", lambda *args: 0)
+    monkeypatch.setattr(verify_change, "_stale_report", lambda *args: None)
     assert verify_change.main() == 0
     return calls, capsys.readouterr().out.splitlines()
 
@@ -561,6 +565,8 @@ class TestVerifyEarlyDatabasePreflight:
 
         monkeypatch.setattr("sys.argv", ["verify_change", "--diff-cover", "diff-cover", *arguments])
         monkeypatch.setattr(verify_change.subprocess, "call", fake_call)
+        monkeypatch.setattr(verify_change, "_docker_blocker", lambda: None)
+        monkeypatch.setattr(verify_change, "_stale_report", lambda *args: None)
         monkeypatch.setattr(verify_change, "_check_routes", fake_routes)
         monkeypatch.setattr(verify_change, "_coverage", fake_coverage)
         rc = verify_change.main()

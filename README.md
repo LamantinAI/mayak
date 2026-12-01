@@ -78,7 +78,9 @@ make run-local
 For a stateless service pass `DB=none`. Bootstrap generates the product identity, records which
 template tree it came from and moves the example into the scaffold. It creates missing local
 configuration and checks a temporary loopback server. Use `make run-local` for Swagger at
-`http://127.0.0.1:8000/docs` and `/health/ready` for readiness.
+`http://127.0.0.1:8000/docs` and `/health/ready` for readiness. A deployed release starts with
+`make serve`, which never migrates, after `make migrate` as its own step —
+`docs/recipes/release-and-rollback.md`.
 
 For the template itself or an existing service, run `make init-project`. Use `make db-up-worktree`
 when it uses PostgreSQL. This checkout's database port is picked up by `make migrate` and

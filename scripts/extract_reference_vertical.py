@@ -81,18 +81,20 @@ SELF = "scripts/extract_reference_vertical.py"
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "87fde1370e37eb60dc0e076341aded2d383ce21421191d80d5f4b265bada23f8",
     "scripts/check_product_from_template.py": "35cfa1f27f2649be0eebedfcc4689032f5ae558b6a3473f919a31211deab86b4",
-    "scripts/extract_reference_vertical.py": "699932b21f7991f033d60e15ef980aac9390e2136665df2d69e547ae5c3791f3",
+    "scripts/extract_reference_vertical.py": "4865e1c99b6af56ea6c05166d0d6213fc011178a34bcd424b38998ff1b98ea92",
     "scripts/run_mutations.py": "3ce90ff6906daff31c69115f19a9f9707df1ee22e9999e6e1468f5e13d12de71",
-    "tests/template/test_agent_onboarding.py": "b8bd1a757e213f27fe4c4fefc88c3d86edb9255ab46906687d2ea5eff8d62b15",
+    "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
     "tests/template/test_doctor_ai_context.py": "0b5888edd08358fa77147667a6f5f2ebc93942e805ef2f25a8122d7d7c467a4d",
     "tests/template/test_extract_reference_vertical.py": "f1b0c500e7ed364be6a836adc7abc2bed65d68e72c8aafbea126d0aa6ba72c32",
     "tests/template/test_gate_recipes.py": "12f538fddb03c38fcae5a98517411832939c7f3ae3877c0c15958bd8af4829ba",
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
+    "tests/template/test_previous_release_recipe.py": "cce70b6a7f6618a5e3f2a1005cbf462d74e373bf8e667a53d72ce0dabc3471ef",
     "tests/template/test_product_line_count.py": "81c2fe58d852aa1fd3187c8ba13d4d864ba16d5493b80f1173967e3557ef69b0",
     "tests/template/test_run_all_tests.py": "d6de51619ee8f7e9b259392f702ef2b8eabddcd5078ee76f7c94b1dbfac34254",
     "tests/template/test_run_mutations.py": "d6c53e6d464027b1ebb13c1cd4a9a9e6bee49e020fb6dcca6af7bc66e7b9c0e8",
-    "tests/template/test_skill_texts_match_reality.py": "0420cfc872f133cff67a8d8996c13270aaaceec606a6de4e12c0987bbb109738",
+    "tests/template/test_serve_target.py": "1fd192103c84b755ebf7dd18ba4718a4c96cb29e8cc8d93ad37ce1fb8fb28cb1",
+    "tests/template/test_skill_texts_match_reality.py": "f75fb440e831728d0ca263d4356ec3e2553f5793667143361d39101f874aa1cd",
     "tests/template/test_sync_agent_docs.py": "c2625e2c9654d0dbffcc604e44f49ea1718fd3cf7a493c5479bd21b53e3311b6",
     "tests/template/test_template_neutrality.py": "3da43661a83a0a220891bfdd8e0f27445ff23021e4e0916ffe0decd213420221",
     "tests/template/test_validate_architecture.py": "692538f49552b0372f730102bd63c7b771299a0273d3e6477c452624a3dac560",
@@ -106,6 +108,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_validate_secrets.py": "3ffd5e701066ac6f47fea7e2fa560c2a80a0adb651bec0a18489db335f0c2674",
     "tests/template/test_validate_test_quality.py": "aec440fbfa42e237c39af516287e558982aba1639ca08569c505ed05e970cce8",
     "tests/template/test_validator_error_contract.py": "8c978439e040d46ff25eaa6b04cbf652afdebf266a853dbc429eef68159ffb5d",
+    "tests/template/test_verify_blocked.py": "6b7172e9d83e0d643919c178a8cca595305d6dc57a80667b28901d2fc6fe96e7",
 }
 
 SAMPLE_REVISIONS = (
@@ -337,7 +340,7 @@ CUT_SHA256: dict[str, str] = {
     'docs/agent_rules.md: - **New service.** Create a repository with GitHub’s template action, then run `make bootstrap NAME="Service Name" DOMAIN="What it does" DB=postgres` (or `DB=none`). Bootstrap checks readiness and leaves the result for review.': "39a5ce93e62ce55ad01787cfc13564ea983f82cb97785c0708908287b19a152b",
     ".agents/skills/add-vertical/SKILL.md: # Add Vertical": "ea123ba5901f1bcc464ff4cb4060688b2793f1870dfead15c1b909435f86c289",
     ".github/workflows/ci.yml:   # A project made from this template today: its identity replaced, the reference vertical taken": "55b36f3e5e38d563f0a2630cc6834b7073ebc65d1dc97b3b08730aed7278b550",
-    ".agents/skills/add-vertical/SKILL.md: ## Deleting the reference vertical": "62015290e767a42e5baa92a5e8141d7bf687760d484323cb6d545bb3b7dfdbab",
+    ".agents/skills/add-vertical/SKILL.md: ## Deleting the reference vertical": "f349a25c3d6c429e031156eb2d38f96ba0d00d26b461e3ae601c55c0c8929380",
 }
 
 

@@ -1,4 +1,4 @@
-.PHONY: upgrade-check diff-coverage-report bootstrap smoke-local verify install-hooks test-db-down check-product print-generated-paths refresh-generated-unless-strict ruff-fix-unless-strict gate-fast checksum-generated gate-lockfile gate-lint gate-format gate-types gate-tests help logs logs-raw init-project refresh-agent-docs ai-autofix quality-gates quality-gates-steps doctor doctor-json test test-all test-e2e diff-coverage smoke run-local migrate autogenerate-migration format-trace update-deps audit-deps security-scan ci-local db-up-worktree db-down-worktree
+.PHONY: upgrade-check diff-coverage-report bootstrap smoke-local verify install-hooks test-db-down check-product print-generated-paths refresh-generated-unless-strict ruff-fix-unless-strict gate-fast checksum-generated gate-lockfile gate-lint gate-format gate-types gate-tests help logs logs-raw init-project refresh-agent-docs ai-autofix quality-gates quality-gates-steps doctor doctor-json test test-all test-e2e diff-coverage smoke run-local serve migrate autogenerate-migration format-trace update-deps audit-deps security-scan ci-local db-up-worktree db-down-worktree
 
 # Auto-discover uv; override with UV=/path/to/uv if needed.
 UV := $(shell command -v uv 2>/dev/null || echo /opt/homebrew/bin/uv)
@@ -393,7 +393,7 @@ diff-coverage: ## Validation | Test and check coverage of the complete applicati
 
 VERIFY_DIFF_ARGS = --base "$$DIFF_COMPARE_BRANCH" --uv "$(UV)" --diff-cover "$(DIFF_COVER)"
 
-diff-coverage-report:
+diff-coverage-report: ## Validation | Coverage verdict for the change from the coverage.xml of the last full test run
 	$(UV) run python -m scripts.verify_change $(VERIFY_DIFF_ARGS) --coverage-only
 
 verify: ## Validation | Strict gates, complete diff coverage and applicable Docker E2E
@@ -446,7 +446,7 @@ db-down-worktree: ## Run | Remove this worktree's own database, network and volu
 	$(WORKTREE_DB_COMPOSE) down -v
 	rm -f "$(WORKTREE_DB_FILE)"
 
-migrate: ## Run | Apply pending Alembic migrations
+migrate: ## Run | Apply pending Alembic migrations — a release step of its own, run before its servers start
 	@set -e; enabled="$$($(POSTGRES_ENABLED_VALUE))"; \
 	if [ "$$enabled" = true ]; then \
 		if $(POSTGRES_REACHABLE_CHECK); then \
@@ -461,11 +461,19 @@ migrate: ## Run | Apply pending Alembic migrations
 		echo "POSTGRES_ENABLED=false — no relational store, nothing to migrate."; \
 	fi
 
-# The Docker image migrates in entrypoint.sh. `run-local` depends on `migrate` above so a fresh
-# checkout cannot serve a green /health/ready against a database with no tables. Same order both
-# ways.
-run-local: migrate ## Run | Migrate, then start the app locally (needs a reachable PostgreSQL unless POSTGRES_ENABLED=false)
+# `run-local` depends on `migrate` above so a fresh local checkout cannot serve a green
+# /health/ready against a database with no tables. That order is for a local database only and does
+# not carry over to the command a release starts with: an image that migrates on start cannot be
+# restarted on a database the next release has already migrated. See
+# docs/recipes/release-and-rollback.md.
+run-local: migrate ## Run | Migrate, then serve on loopback for local work (needs a reachable PostgreSQL unless POSTGRES_ENABLED=false)
 	SERVER_HOST=127.0.0.1 $(UV) run python -m project.launcher.main
+
+# The start command of a deployed release: no migration, no database probe, no .env, no address.
+# SERVER_HOST comes from the release environment — the kernel default 0.0.0.0 is what a container
+# needs — and an unmigrated database answers /health/ready 503 naming `make migrate`.
+serve: ## Run | Start the app without migrating — the start command of a deployed release (binds SERVER_HOST)
+	$(UV) run python -m project.launcher.main
 
 smoke-local: migrate ## Run | Check a short-lived loopback application over HTTP
 	$(UV) run python -m scripts.smoke_local

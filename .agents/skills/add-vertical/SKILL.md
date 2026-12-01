@@ -72,7 +72,8 @@ next file supplies; it formats what you changed. `make quality-gates` once the s
    ```
 
    Refuses to start when the database is behind head. Read the generated file before trusting it,
-   `make migrate` again.
+   `make migrate` again. While the previous release is still in service a migration only expands
+   the schema; see `docs/recipes/release-and-rollback.md`.
 
    **Without a database** — write the revision by hand, modelled on
    `alembic/versions/7300d4656a8d_add_updated_at_to_reference_tasks.py`, and check it offline with
@@ -325,6 +326,7 @@ the vertical without appearing below — trust that test, and the table it check
 | `scripts/extract_reference_vertical.py` | the script that takes the vertical out; it removes itself |
 | `scripts/check_product_from_template.py` | the template's check of a project made from it; removed with the vertical |
 | `tests/template/test_extract_reference_vertical.py` | tests the extraction; `tests/template` goes with the vertical |
+| `tests/template/test_previous_release_recipe.py` | probes the previous release through the sample's HTTP routes and table; `tests/template` goes with the vertical |
 
 Every one of those is fixture text about a vertical, or a document that names the thing it removes —
 not a use of the vertical. A file outside the table and the three categories means the prose step

@@ -76,6 +76,13 @@ than re-wording it. Since 2026-09-02 two defects are read from the revision file
 before that skip, with no database needed: a second head and a `down_revision` naming no revision
 (`migrations.multiple_heads`, `migrations.broken_revision_graph`).
 
+## Since 1.3.5: lines reached only through a subprocess
+
+`[tool.coverage.run] patch = ["subprocess"]` counts a line a test reaches only through a child
+Python process — `python -m project...`, or `sh` calling `uv run python -m ...` — which coverage
+7.15.4 with pytest-cov 7.1.0 left as Missing; a child that gets a cleaned environment, is killed, or
+runs in a container is still not measured. Measurement and controls: `docs/releases/1.3.5.md`.
+
 ## Operationalization
 
 - `scripts/validate_test_quality.py` — `test.sql_constant_round_trip`.
