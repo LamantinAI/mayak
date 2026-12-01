@@ -19,6 +19,7 @@ and let each row's check tell you whether your copy already has the change. Port
 
 | since | pull requests | what the batch was |
 |---|---|---|
+| 1.3.5 | `make serve` (a start command that never migrates), the release-and-rollback recipe with its opt-in previous-release check, `verify: BLOCKED` when Docker E2E cannot run, coverage of lines reached only through a subprocess | **Porting the 1.3.5 changes** below; `scripts/verify_change.py` is replaced whole when the service never changed it. |
 | 1.3.4 | early read-only Alembic graph and PostgreSQL preflight in `make verify`, env-only and `CI=true` reachability without `.env`, non-loopback `.env` and bad-config diagnostics | **Porting the 1.3.4 changes** below; `scripts/validate_migrations.py` and `scripts/verify_change.py` are replaced whole when the service never changed them. |
 | 1.3.3 | env-only `APP_STARTUP_MODE` (`migrate-and-serve`, `migrate`, `serve`), honest readiness message on unknown schema revisions, two-step rollout rule before schema expansion | **Porting the 1.3.3 changes** below; ship the `entrypoint.sh` foundation in `N-1` before adding expand migrations in `N` (`v1.3.2` ignores `APP_STARTUP_MODE`). |
 | 1.3.2 | test discovery from `tests/`, bootstrap migrates its own database, extraction overwrites and deletes nothing of the project's | **Porting the 1.3.2 changes** below; `scripts/run_all_tests.py` and `scripts/bootstrap_project.py` are replaced whole when the service never changed them. |
@@ -35,6 +36,19 @@ and let each row's check tell you whether your copy already has the change. Port
 
 A pull request to the template that changes what a service inherits adds its row here, and its
 lines below, in the same pull request.
+
+## Porting the 1.3.5 changes
+
+The reference is `git -C <mayak> diff v1.3.4 v1.3.5`. No table, runtime setting, HTTP route,
+`/health/ready` contract, `entrypoint.sh` mode or bootstrap flow changes; `APP_STARTUP_MODE` still
+defaults to `migrate-and-serve`.
+
+| Change | What to port | How to check |
+|---|---|---|
+| `make serve` starts the application without migrating and binds the `SERVER_HOST` of its environment; `make run-local` still migrates and serves on loopback, for local work only | the `serve` target, its `.PHONY` entry and the `run-local` and `migrate` descriptions in `Makefile`; the run-local sentence of `docs/agent_rules.md` (then `make refresh-agent-docs`) | `make help` lists `serve`; `make serve` against an unmigrated database answers `/health/ready` `503` naming `make migrate` and creates no `alembic_version`. |
+| A release migrates as its own step and starts with a command that only serves; an image that migrates on start cannot restart once the next release has migrated | `docs/recipes/release-and-rollback.md`; copy its `scripts/check_previous_release.py` block and the one-line target only if the service wants the check | `MAYAK_PREVIOUS_RELEASE=<manifest.toml> uv run python -m scripts.check_previous_release` ends in one `previous-release:` line; without a manifest it prints `N/A (no previous release named)`. |
+| `make verify` reports Docker E2E that cannot run as `verify: BLOCKED — …` (exit 3 when called directly, 2 through `make`), never as PASS; `make diff-coverage-report` refuses a missing or stale `coverage.xml` | `scripts/verify_change.py`, whole when the service never changed it; the `diff-coverage-report` description in `Makefile`; the verify sentences of `docs/agent_rules.md` | With a runtime change and no `docker compose`, `make verify DIFF_COMPARE_BRANCH=<start>` prints `verify: test-e2e: BLOCKED (docker compose is unavailable)` after its scope line and ends in `verify: BLOCKED — Docker E2E was required and did not run …`. |
+| Lines a test reaches only through a child Python process are measured | `patch = ["subprocess"]` under `[tool.coverage.run]` in `pyproject.toml` | A module run only as `python -m` from a test shows its lines as covered in `coverage.xml`; a line never run stays missing. |
 
 ## Porting the 1.3.4 changes
 
