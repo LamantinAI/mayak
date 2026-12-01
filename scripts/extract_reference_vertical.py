@@ -81,7 +81,7 @@ SELF = "scripts/extract_reference_vertical.py"
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "87fde1370e37eb60dc0e076341aded2d383ce21421191d80d5f4b265bada23f8",
     "scripts/check_product_from_template.py": "35cfa1f27f2649be0eebedfcc4689032f5ae558b6a3473f919a31211deab86b4",
-    "scripts/extract_reference_vertical.py": "f1bbffd391f3f839ec12e330f954aecfe3a9416594e83c9005dc3bbd87bfee0c",
+    "scripts/extract_reference_vertical.py": "4865e1c99b6af56ea6c05166d0d6213fc011178a34bcd424b38998ff1b98ea92",
     "scripts/run_mutations.py": "3ce90ff6906daff31c69115f19a9f9707df1ee22e9999e6e1468f5e13d12de71",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
@@ -89,7 +89,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_extract_reference_vertical.py": "f1b0c500e7ed364be6a836adc7abc2bed65d68e72c8aafbea126d0aa6ba72c32",
     "tests/template/test_gate_recipes.py": "12f538fddb03c38fcae5a98517411832939c7f3ae3877c0c15958bd8af4829ba",
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
-    "tests/template/test_previous_release_recipe.py": "68d80e3b4cbb37a5591630f448b1565c53e7a7f97eaef562b0f00d7e0923f28b",
+    "tests/template/test_previous_release_recipe.py": "cce70b6a7f6618a5e3f2a1005cbf462d74e373bf8e667a53d72ce0dabc3471ef",
     "tests/template/test_product_line_count.py": "81c2fe58d852aa1fd3187c8ba13d4d864ba16d5493b80f1173967e3557ef69b0",
     "tests/template/test_run_all_tests.py": "d6de51619ee8f7e9b259392f702ef2b8eabddcd5078ee76f7c94b1dbfac34254",
     "tests/template/test_run_mutations.py": "d6c53e6d464027b1ebb13c1cd4a9a9e6bee49e020fb6dcca6af7bc66e7b9c0e8",

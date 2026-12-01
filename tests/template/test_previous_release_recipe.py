@@ -77,7 +77,7 @@ else:
 
 def recipe_script() -> str:
     text = _RECIPE.read_text(encoding="utf-8")
-    blocks = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
+    blocks: list[str] = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
     found = [block for block in blocks if "# FILE: scripts/check_previous_release.py" in block]
     assert len(found) == 1, "the recipe must ship exactly one scripts/check_previous_release.py"
     return found[0]
