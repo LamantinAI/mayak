@@ -71,6 +71,12 @@ TEMPLATE_ONLY = (
 # The extractor also needs protection when a product commits edits to it.
 SELF = "scripts/extract_reference_vertical.py"
 
+# Historical ADRs whose mentions of sample files are dated measurements rather than operational
+# pointers into the live scaffold. Only include an ADR here when it carries no instruction to open
+# or copy a moved file from SAMPLE_SHA256; operational ADRs (such as ADR-007) must keep redirecting
+# their live references to `.agents/skills/add-vertical/scaffold/...`.
+HISTORICAL_ADRS = frozenset({"docs/adr/ADR-010-what-the-gates-do-not-see.md"})
+
 # Every file under TEMPLATE_ONLY the template ships, with its digest: the only files the extraction
 # deletes there. Until 1.3.2 it deleted what `git ls-files` listed, and a project's own commit is
 # listed as readily as the template's — a note committed in tests/template went with it, exit 0.
@@ -81,12 +87,12 @@ SELF = "scripts/extract_reference_vertical.py"
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "87fde1370e37eb60dc0e076341aded2d383ce21421191d80d5f4b265bada23f8",
     "scripts/check_product_from_template.py": "35cfa1f27f2649be0eebedfcc4689032f5ae558b6a3473f919a31211deab86b4",
-    "scripts/extract_reference_vertical.py": "5ae85b63f36bbbba387d1f9b95f99405080696af4413904d673a4a1d45045ea1",
+    "scripts/extract_reference_vertical.py": "f75415d17ed70e09afbf03f4ec7a87d8e77bcb162e95a509f3a04587cc455492",
     "scripts/run_mutations.py": "3ce90ff6906daff31c69115f19a9f9707df1ee22e9999e6e1468f5e13d12de71",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
     "tests/template/test_doctor_ai_context.py": "0b5888edd08358fa77147667a6f5f2ebc93942e805ef2f25a8122d7d7c467a4d",
-    "tests/template/test_extract_reference_vertical.py": "f1b0c500e7ed364be6a836adc7abc2bed65d68e72c8aafbea126d0aa6ba72c32",
+    "tests/template/test_extract_reference_vertical.py": "4cf5059298074fb657eeb7ab2254452c87baebf7adb0bf9f6b7c495d94029cb4",
     "tests/template/test_functional_cleanup.py": "b5a584623d25e38ba207efea37351ca510b576c381393b6ff6fbdb7508a8af54",
     "tests/template/test_gate_recipes.py": "12f538fddb03c38fcae5a98517411832939c7f3ae3877c0c15958bd8af4829ba",
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
@@ -778,7 +784,12 @@ def build_plan(root: Path, *, converting: bool = False) -> Plan | str:
     # Not in tests: a path there is as often fixture text — a recorded traceback, a log line — as a
     # reference, and rewriting fixture text changes what the test asserts.
     for name in _tracked_text_files(root):
-        if name in deleted or name.startswith((SCAFFOLD, "tests/")) or name in SAMPLE_REVISIONS:
+        if (
+            name in deleted
+            or name in HISTORICAL_ADRS
+            or name.startswith((SCAFFOLD, "tests/"))
+            or name in SAMPLE_REVISIONS
+        ):
             continue
         text = edited.get(name, _read(root, name))
         pointed = text
