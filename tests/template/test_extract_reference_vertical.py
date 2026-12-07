@@ -640,3 +640,51 @@ def test_a_projects_runner_collects_a_test_directory_of_its_own(
     assert len(nodes) == len(set(nodes))
     assert not [node for node in nodes if node.startswith(("tests/functional", "tests/template"))]
     assert any(node.startswith("tests/application/") for node in nodes)
+
+
+# ADR-010 is a dated historical measurement log; rewriting its 2026-08-24 mention of the sample
+# repository test made every product diverge from the template on ADR-010 and caused a manual merge
+# on every Mayak upgrade. Operational ADRs (ADR-007) must still redirect their live scaffold links,
+# and product-owned ADRs must survive extraction untouched.
+@pytest.mark.unit
+def test_extraction_preserves_historical_adr010_redirects_adr007_and_keeps_product_adrs(
+    checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    replace_identity(checkout)
+    adr010_rel = "docs/adr/ADR-010-what-the-gates-do-not-see.md"
+    adr007_rel = "docs/adr/ADR-007-autocommit-and-explicit-transactions.md"
+    product_adr_rel = "docs/adr/ADR-099-product-decision.md"
+
+    product_adr = checkout / product_adr_rel
+    product_adr.write_text(
+        "# ADR-099: Product Decision\n\nKeep this untouched.\n", encoding="utf-8"
+    )
+    _commit(checkout, product_adr_rel)
+
+    template_adr010_sha = hashlib.sha256((_REPO_ROOT / adr010_rel).read_bytes()).hexdigest()
+    product_adr_sha = hashlib.sha256(product_adr.read_bytes()).hexdigest()
+
+    assert extraction.main(["--root", str(checkout)]) == 0
+    assert "reference vertical taken out" in capsys.readouterr().out
+
+    # (a) Historical ADR-010 matches the template byte-for-byte.
+    extracted_adr010 = checkout / adr010_rel
+    assert hashlib.sha256(extracted_adr010.read_bytes()).hexdigest() == template_adr010_sha
+    assert f"{extraction.SCAFFOLD}/" not in extracted_adr010.read_text(encoding="utf-8")
+
+    # (b) Operational ADR-007 still redirects all three live sample test pointers to existing files.
+    adr007_text = (checkout / adr007_rel).read_text(encoding="utf-8")
+    expected_adr007_targets = (
+        "tests/application/test_reference_task_vertical.py",
+        "tests/db/test_reference_task_repository.py",
+        "tests/db/test_reference_tasks_api.py",
+    )
+    for sample_path in expected_adr007_targets:
+        redirected = f"{extraction.SCAFFOLD}/{sample_path}"
+        assert redirected in adr007_text
+        assert (checkout / redirected).is_file()
+        assert sample_path not in adr007_text.replace(redirected, "")
+
+    # (c) Product-owned ADRs survive byte-for-byte.
+    assert product_adr.is_file()
+    assert hashlib.sha256(product_adr.read_bytes()).hexdigest() == product_adr_sha

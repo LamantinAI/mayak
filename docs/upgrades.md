@@ -19,6 +19,7 @@ and let each row's check tell you whether your copy already has the change. Port
 
 | since | pull requests | what the batch was |
 |---|---|---|
+| 1.3.6 | batched pre-test E2E database cleanup with `_seed_after_truncate` hook, `[tool.coverage.report].omit` parity under subprocess coverage, historical `ADR-010` preserved verbatim on vertical extraction | **Porting the 1.3.6 changes** below; `tests/functional/conftest.py` is replaced whole when the service never changed it. |
 | 1.3.5 | `make serve` (a start command that never migrates), the release-and-rollback recipe with its opt-in previous-release check, `verify: BLOCKED` when Docker E2E cannot run, coverage of lines reached only through a subprocess | **Porting the 1.3.5 changes** below; `scripts/verify_change.py` is replaced whole when the service never changed it. |
 | 1.3.4 | early read-only Alembic graph and PostgreSQL preflight in `make verify`, env-only and `CI=true` reachability without `.env`, non-loopback `.env` and bad-config diagnostics | **Porting the 1.3.4 changes** below; `scripts/validate_migrations.py` and `scripts/verify_change.py` are replaced whole when the service never changed them. |
 | 1.3.3 | env-only `APP_STARTUP_MODE` (`migrate-and-serve`, `migrate`, `serve`), honest readiness message on unknown schema revisions, two-step rollout rule before schema expansion | **Porting the 1.3.3 changes** below; ship the `entrypoint.sh` foundation in `N-1` before adding expand migrations in `N` (`v1.3.2` ignores `APP_STARTUP_MODE`). |
@@ -36,6 +37,22 @@ and let each row's check tell you whether your copy already has the change. Port
 
 A pull request to the template that changes what a service inherits adds its row here, and its
 lines below, in the same pull request.
+
+## Porting the 1.3.6 changes
+
+The reference is `git -C <mayak> diff v1.3.5 v1.3.6`. No table, runtime setting, HTTP route,
+`/health/ready` contract, `entrypoint.sh` mode, Docker PostgreSQL durability (`fsync=on`), or
+coverage threshold (`60%` / `80%`) changes.
+
+| Change | What to port | How to check |
+|---|---|---|
+| Batched pre-test database cleanup in Docker E2E (`TRUNCATE TABLE "public".<table>, ... RESTART IDENTITY CASCADE`, fresh `pg_tables` read per setup, `try/finally` rollback, bounded retry on `DeadlockDetected` / `LockNotAvailable`) | Take `tests/functional/conftest.py` whole from `v1.3.6` when the service never edited it (**Port by tree diff**). When the service carries local fixtures or migration-planted lookup rows (such as LotTrail's `MAIN` location), keep its fixtures and move lookup-row seeding into `_seed_after_truncate(connection)` before `commit()` | `make test-e2e` passes in both forward and reverse order; `alembic_version` and product seeds remain intact after cleanup. |
+| Exclude `omit` paths from `coverage.xml` when measuring child Python processes from external working directories | Mirror `[tool.coverage.run].omit` into `[tool.coverage.report].omit` in `pyproject.toml`, keeping any project-specific `omit` entries, `patch = ["subprocess"]`, `branch = true`, and the `60%` / `80%` thresholds | After `make gate-tests`, `coverage.xml` contains zero paths from `omit` (`alembic/versions/*`, `orm_models.py`, `launcher/main.py`, `**/__init__.py`) while subprocess-only modules remain covered. |
+| Historical `ADR-010` is no longer rewritten during reference vertical extraction (operational links in `ADR-007` stay pointed at `.agents/skills/add-vertical/scaffold/`) | Compare your `ADR-010` against the recorded source tree: `git diff <(git -C <mayak> show <source_tree>:docs/adr/ADR-010-what-the-gates-do-not-see.md) docs/adr/ADR-010-what-the-gates-do-not-see.md`. **Only** when the sole difference is the `.agents/skills/add-vertical/scaffold/` prefix added to the historical `tests/db/` repository test path from `2026-08-24`, replace `ADR-010` whole from `v1.3.6`. If the service edited `ADR-010` substantively, keep all product prose and remove only the `scaffold/` prefix by hand. Leave product-owned `docs/adr/ADR-*.md` untouched | `git status` and `make quality-gates` are green; when the service kept `ADR-010` unedited, `git hash-object docs/adr/ADR-010-what-the-gates-do-not-see.md` matches `git -C <mayak> rev-parse v1.3.6:docs/adr/ADR-010-what-the-gates-do-not-see.md`. |
+
+After porting, update `template.version` (`"1.3.6"`) and `template.source_tree`
+(`git -C <mayak> rev-parse 'v1.3.6^{tree}'`) in `docs/project_context.json`, run
+`make refresh-agent-docs`, and verify with `make verify DIFF_COMPARE_BRANCH=<commit before port> E2E=1`.
 
 ## Porting the 1.3.5 changes
 
