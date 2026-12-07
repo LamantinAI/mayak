@@ -240,6 +240,15 @@ omit = [
 [tool.coverage.report]
 show_missing = true
 skip_covered = false
+# Repeated from [tool.coverage.run]: with `patch = ["subprocess"]`, a child process spawned from
+# another working directory does not match relative `[tool.coverage.run].omit` entries and writes
+# omitted paths into `.coverage`; keeping `omit` here prevents them from leaking into coverage.xml.
+omit = [
+    "alembic/versions/*",
+    "project/infrastructure/persistence/orm_models.py",
+    "project/launcher/main.py",
+    "**/__init__.py",
+]
 exclude_lines = [
     "pragma: no cover",
     "if TYPE_CHECKING:",

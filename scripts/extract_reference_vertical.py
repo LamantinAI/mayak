@@ -81,7 +81,7 @@ SELF = "scripts/extract_reference_vertical.py"
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "87fde1370e37eb60dc0e076341aded2d383ce21421191d80d5f4b265bada23f8",
     "scripts/check_product_from_template.py": "35cfa1f27f2649be0eebedfcc4689032f5ae558b6a3473f919a31211deab86b4",
-    "scripts/extract_reference_vertical.py": "03c0ef4d90d3671667f3bc4e273ce0ca1f5320e53d4f92ec1b81dc422ea4d658",
+    "scripts/extract_reference_vertical.py": "5ae85b63f36bbbba387d1f9b95f99405080696af4413904d673a4a1d45045ea1",
     "scripts/run_mutations.py": "3ce90ff6906daff31c69115f19a9f9707df1ee22e9999e6e1468f5e13d12de71",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
@@ -96,6 +96,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_run_mutations.py": "d6c53e6d464027b1ebb13c1cd4a9a9e6bee49e020fb6dcca6af7bc66e7b9c0e8",
     "tests/template/test_serve_target.py": "1fd192103c84b755ebf7dd18ba4718a4c96cb29e8cc8d93ad37ce1fb8fb28cb1",
     "tests/template/test_skill_texts_match_reality.py": "f75fb440e831728d0ca263d4356ec3e2553f5793667143361d39101f874aa1cd",
+    "tests/template/test_subprocess_coverage.py": "6af9488f2017a7051bd1934d809c68dccd62436744959207cc5c2db210653b42",
     "tests/template/test_sync_agent_docs.py": "c2625e2c9654d0dbffcc604e44f49ea1718fd3cf7a493c5479bd21b53e3311b6",
     "tests/template/test_template_neutrality.py": "3da43661a83a0a220891bfdd8e0f27445ff23021e4e0916ffe0decd213420221",
     "tests/template/test_validate_architecture.py": "692538f49552b0372f730102bd63c7b771299a0273d3e6477c452624a3dac560",
