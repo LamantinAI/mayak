@@ -164,15 +164,16 @@ def _render_root_block(root: SpanNode, cancelled_status: str) -> list[str]:
     )
     root_cancelled = not root_failed and summary_status == cancelled_status
 
+    incomplete = not root.completed and root.summary is None
     sid = f"[{root.span_id[:8]}] " if root.span_id else ""
     dur = f"({root.duration_ms}ms)" if root.duration_ms is not None else ""
     if root.error:
         mark = _error_suffix(root)
     elif root_failed:
-        mark = " ✗"
+        mark = " ✗ INCOMPLETE" if incomplete else " ✗"
     elif root_cancelled:
         mark = " ⊘"
-    elif not root.completed and root.summary is None:
+    elif incomplete:
         mark = " INCOMPLETE"
     else:
         mark = " ✓"

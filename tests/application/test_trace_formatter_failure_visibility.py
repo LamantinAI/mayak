@@ -449,3 +449,60 @@ def test_shared_trace_multi_root_edge_cases_cli_and_prepend(tmp_path: Path) -> N
     assert prepend_trace_summary(str(log_path)) is True
     written = log_path.read_text(encoding="utf-8").splitlines(keepends=True)
     assert written[-len(raw_lines) :] == raw_lines
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("reverse", [False, True])
+def test_conflicting_and_duplicate_summaries_go_to_unbound_regardless_of_order(
+    reverse: bool,
+) -> None:
+    def ev(eid: str, sid: str, **extra: Any) -> str:
+        return _line(trace_id="tr", span_id=sid, event_id=eid, span_name="http_request", **extra)
+
+    summaries = [
+        ev(
+            "request.summary",
+            "a",
+            data={"root_span_id": "a", "outcome": "server_error", "status_code": 503},
+        ),
+        ev("request.summary", "b", data={"root_span_id": "a", "outcome": "ok", "status_code": 200}),
+        ev("request.summary", "a", data={"root_span_id": "a", "outcome": "ok", "status_code": 200}),
+    ]
+    if reverse:
+        summaries = [summaries[1], summaries[0], summaries[2]]
+    logs = [
+        ev("span.start", "a", data={"method": "GET", "path": "/a"}),
+        ev("span.start", "b", data={"method": "GET", "path": "/b"}),
+        ev("span.finish", "a", data={"output": {"status_code": 503}}),
+        ev("span.finish", "b", data={"output": {"status_code": 200}}),
+        *summaries,
+    ]
+    body, sep, unbound = format_all_traces_for_llm(logs).partition("[Unbound events]")
+    assert sep and "SERVER_ERROR 503" in body.split("GET /b")[0]
+    assert unbound.count("OK 200") == 2
+
+
+@pytest.mark.unit
+def test_summary_ancestry_rotated_root_and_incomplete_with_error() -> None:
+    def ev(eid: str, sid: str, **extra: Any) -> str:
+        return _line(trace_id="tr", span_id=sid, event_id=eid, **extra)
+
+    # Grandchild span_id resolves to root "a"; legacy unknown span_id stays unbound even for 1 root.
+    chain_logs = [
+        ev("span.start", "a", span_name="http_request", data={"method": "GET", "path": "/a"}),
+        ev("span.finish", "ca", span_name="db.one", parent_span_id="a"),
+        ev("span.finish", "gca", span_name="db.two", parent_span_id="ca"),
+        ev("span.finish", "a", span_name="http_request", data={"output": {"status_code": 200}}),
+        ev("request.summary", "gca", data={"outcome": "ok", "status_code": 200}),
+        ev("request.summary", "missing", data={"outcome": "server_error", "status_code": 503}),
+    ]
+    body, sep, unbound = format_all_traces_for_llm(chain_logs).partition("[Unbound events]")
+    assert sep and "OK 200" in body and "SERVER_ERROR 503" in unbound
+
+    # Unfinished start with inner error shows both INCOMPLETE and the error reason, without ✓.
+    incomplete_logs = [
+        ev("span.start", "x", span_name="http_request", data={"method": "POST", "path": "/cut"}),
+        ev("error.transient", "x", data={"message": "upstream reset"}),
+    ]
+    rendered = format_all_traces_for_llm(incomplete_logs)
+    assert "INCOMPLETE" in rendered and "upstream reset" in rendered and "✓" not in rendered

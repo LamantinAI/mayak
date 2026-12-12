@@ -176,10 +176,61 @@ def _trace_meta(trace_id: str, filtered: list[dict[str, Any]]) -> dict[str, Any]
 # ==================== TREE BUILDING ====================
 
 
+def _resolve_root_id(
+    span_id: str,
+    parent_of: dict[str, str | None],
+    root_ids: set[str],
+) -> str | None:
+    curr: str | None = span_id
+    visited: set[str] = set()
+    while curr is not None and curr not in visited:
+        if curr in root_ids:
+            return curr
+        visited.add(curr)
+        if curr not in parent_of:
+            return None
+        curr = parent_of[curr]
+    return None
+
+
+def _match_summary_root(
+    ev: dict[str, Any],
+    root_by_id: dict[str, SpanNode],
+    parent_of: dict[str, str | None],
+    root_ids: set[str],
+    roots: list[SpanNode],
+) -> SpanNode | None:
+    sdata = ev.get("data", {}) if isinstance(ev.get("data"), dict) else {}
+    raw_root_id = sdata.get("root_span_id")
+    raw_span_id = ev.get("span_id")
+    has_span_id = raw_span_id is not None and raw_span_id != ""
+    resolved_span_root = (
+        _resolve_root_id(raw_span_id, parent_of, root_ids)
+        if isinstance(raw_span_id, str) and raw_span_id
+        else None
+    )
+    if raw_root_id is not None:
+        if not isinstance(raw_root_id, str) or raw_root_id not in root_by_id:
+            return None
+        # Reject only a proven conflict where span_id belongs to another span tree; an unknown
+        # child span_id (e.g. a filtered DEBUG span) does not contradict a recognized root.
+        if (
+            isinstance(raw_span_id, str)
+            and raw_span_id in parent_of
+            and resolved_span_root != raw_root_id
+        ):
+            return None
+        return root_by_id[raw_root_id]
+    if has_span_id:
+        return root_by_id[resolved_span_root] if resolved_span_root is not None else None
+    return roots[0] if len(roots) == 1 else None
+
+
 def _build_trace_forest(
     events: list[dict[str, Any]],
 ) -> tuple[list[SpanNode], list[dict[str, Any]], list[LeafEvent]]:
     spans: dict[str, SpanNode] = {}
+    parent_of: dict[str, str | None] = {}
     leaves: list[LeafEvent] = []
     summaries: list[dict[str, Any]] = []
 
@@ -195,6 +246,11 @@ def _build_trace_forest(
         data = ev.get("data", {}) if isinstance(ev.get("data"), dict) else {}
         seq = ev.get("seq", 0)
         sid = ev.get("span_id", "")
+
+        if eid in ("span.start", "span.finish", "span.error") and isinstance(sid, str) and sid:
+            parent = ev.get("parent_span_id")
+            if sid not in parent_of or isinstance(parent, str):
+                parent_of[sid] = parent if isinstance(parent, str) else None
 
         if eid == "span.start":
             sname = ev.get("span_name", "")
@@ -328,21 +384,14 @@ def _build_trace_forest(
     for node in spans.values():
         node.children.sort(key=lambda c: (c.seq, c.order))
 
-    # Attach each request.summary by data.root_span_id, then event span_id, then unique root.
+    # Attach each request.summary after verifying root/span consistency; keep first consistent one.
     root_by_id = {root.span_id: root for root in roots if root.span_id}
+    root_ids = set(root_by_id)
     unbound_summaries: list[dict[str, Any]] = []
     for ev in summaries:
-        sdata = ev.get("data", {}) if isinstance(ev.get("data"), dict) else {}
-        raw_root_id = sdata.get("root_span_id")
-        if raw_root_id is not None:
-            if isinstance(raw_root_id, str) and raw_root_id in root_by_id:
-                root_by_id[raw_root_id].summary = ev
-            else:
-                unbound_summaries.append(ev)
-        elif isinstance(ev.get("span_id"), str) and ev["span_id"] in root_by_id:
-            root_by_id[ev["span_id"]].summary = ev
-        elif len(roots) == 1:
-            roots[0].summary = ev
+        target_root = _match_summary_root(ev, root_by_id, parent_of, root_ids, roots)
+        if target_root is not None and target_root.summary is None:
+            target_root.summary = ev
         else:
             unbound_summaries.append(ev)
 
