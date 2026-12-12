@@ -364,3 +364,105 @@ class TestATruncatedLLMCallIsAWarning:
 
         record = log_capture[-1]["kwargs"]
         assert record["level"] == logging.WARNING
+
+
+class TestExceptionPreservationAndContextIsolation:
+    @pytest.mark.unit
+    async def test_concurrent_cancelled_and_rejected_requests_stay_isolated(
+        self, log_capture: list[dict], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from project.core.logging.context import (
+            get_current_context,
+            get_current_error_id,
+            get_current_span,
+            get_span_stats,
+        )
+
+        logger = get_logger("tests.application.test_logging_api.concurrent")
+        caplog.set_level(logging.INFO, logger="tests.application.test_logging_api.concurrent")
+        gate = asyncio.Event()
+
+        async def cancelled_req() -> None:
+            with logger.context(req="cancel"), logger.span("http_request", root=True) as root:
+                gate.set()
+                with logger.span("child.wait"):
+                    await asyncio.sleep(10)
+                root.output["status_code"] = 200
+
+        async def rejected_req() -> None:
+            await gate.wait()
+            with logger.context(req="reject"), logger.span("http_request", root=True) as root:
+                with pytest.raises(ConflictError):
+                    with logger.span("db.item.add"):
+                        raise ConflictError("dup")
+                root.output["status_code"] = 409
+
+        t1 = asyncio.create_task(cancelled_req())
+        t2 = asyncio.create_task(rejected_req())
+        await gate.wait()
+        await t2
+        t1.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t1
+
+        assert (
+            get_current_context(),
+            get_current_span(),
+            get_span_stats(),
+            get_current_error_id(),
+        ) == ({}, (None, None), None, None)
+        summaries = [
+            e["kwargs"]["data"]
+            for e in log_capture
+            if e["kwargs"].get("event_id") == "request.summary"
+        ]
+        by_outcome = {s["outcome"]: s for s in summaries}
+        assert set(by_outcome) == {"cancelled", "client_error"}
+        assert by_outcome["client_error"]["error_count"] == 0
+        assert by_outcome["client_error"]["child_span_count"] == 1
+        assert by_outcome["cancelled"]["child_span_count"] == 1
+        assert by_outcome["client_error"]["root_span_id"] != by_outcome["cancelled"]["root_span_id"]
+
+    @pytest.mark.unit
+    def test_broken_span_error_handler_preserves_original_exception_and_resets_context(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from dataclasses import dataclass
+        from project.core.logging.context import (
+            get_current_context,
+            get_current_error_id,
+            get_current_span,
+            get_span_stats,
+        )
+
+        @dataclass(frozen=True)
+        class _FrozenErr(Exception):
+            code: str
+
+        logger = get_logger("tests.application.test_logging_api.broken_handler")
+        orig_log_event = logger.log_event
+
+        def fail_on_span_error(*args: object, **kwargs: object) -> None:
+            if kwargs.get("event_id") == "span.error":
+                raise RuntimeError("broken log handler")
+            orig_log_event(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(logger, "log_event", fail_on_span_error)
+        err = _FrozenErr("E1")
+        with pytest.raises(_FrozenErr) as caught:
+            with logger.context(k="v"), logger.span("outer", root=True), logger.span("inner"):
+                raise err
+        assert caught.value is err
+        assert (
+            get_current_context(),
+            get_current_span(),
+            get_span_stats(),
+            get_current_error_id(),
+        ) == ({}, (None, None), None, None)
+
+        # Next request starts with clean context and restores outer root on nested root=True.
+        monkeypatch.setattr(logger, "log_event", orig_log_event)
+        with logger.span("outer_root", root=True) as outer:
+            with logger.span("nested_root", root=True):
+                pass
+            assert get_current_span()[0] == outer.span_id
