@@ -175,7 +175,10 @@ def _clone_env(clone_dir: Path) -> dict[str, str]:
     }
     if "PATH" in env:
         env["PATH"] = _strip_path_entry(env["PATH"], ROOT_DIR / ".venv" / "bin")
-    _ = clone_dir
+    # Avoid timestamp-based .pyc reuse for same-size changes within one second.
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env.pop("PYTHONPYCACHEPREFIX", None)
+    env.pop("UV_COMPILE_BYTECODE", None)
     return env
 
 
@@ -530,34 +533,32 @@ def _clone_compose_projects(clone_dir: Path) -> tuple[str, str]:
     return f"test-db-{digest}", f"functional-{digest}"
 
 
-def _compose_project_has_resources(project: str, env: Mapping[str, str]) -> bool:
-    for cmd in (
-        ["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={project}"],
-        [
-            "docker",
-            "network",
-            "ls",
-            "-q",
-            "--filter",
-            f"label=com.docker.compose.project={project}",
-        ],
-    ):
-        try:
-            done = subprocess.run(cmd, capture_output=True, text=True, env=dict(env), timeout=15)
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        if done.returncode == 0 and done.stdout.strip():
-            return True
-    return False
-
-
 def _teardown_compose_stack(
     proj: str, files: Sequence[Path], clone_dir: Path, clone_env: Mapping[str, str]
 ) -> str | None:
     if not shutil.which("docker", path=clone_env.get("PATH")):
         return None
     existing = [f for f in files if f.is_file()]
-    if not existing or not _compose_project_has_resources(proj, clone_env):
+    if not existing:
+        return None
+    # A failed inventory cannot establish that the clone has no resources.
+    label = f"label=com.docker.compose.project={proj}"
+    for query in (["ps", "-aq"], ["network", "ls", "-q"], ["volume", "ls", "-q"]):
+        try:
+            check = subprocess.run(
+                ["docker", *query, "--filter", label],
+                capture_output=True,
+                text=True,
+                env=dict(clone_env),
+                timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return f"cannot inspect {proj}: {exc}"
+        if check.returncode:
+            return f"cannot inspect {proj}: {check.stderr.strip()[-240:]}"
+        if check.stdout.strip():
+            break
+    else:
         return None
     cmd = ["docker", "compose", "-p", proj]
     for f in existing:
@@ -588,9 +589,11 @@ def _release_db_stack_before_e2e(
     if tier_name != "e2e" and not any("test-e2e" in part for part in command):
         return
     db_proj, _ = _clone_compose_projects(clone_dir)
-    _teardown_compose_stack(
+    error = _teardown_compose_stack(
         db_proj, [clone_dir / "tests" / "db" / "docker-compose.yml"], clone_dir, clone_env
     )
+    if error:
+        raise MutationConflictError(error)
 
 
 def _cleanup_clone(clone_root: Path, clone_dir: Path, clone_env: Mapping[str, str]) -> list[str]:
@@ -631,14 +634,12 @@ def _verify_clone_target(
         raise MutationConflictError(f"{relative}: test tier changed file mode inside clone")
 
 
-def _verify_clone_clean_targets(
-    clone_dir: Path, clean_state: Mapping[str, tuple[bytes, int]]
-) -> None:
+def _verify_clone_targets(clone_dir: Path, clean_state: Mapping[str, tuple[bytes, int]]) -> None:
     for relative, (expected_bytes, expected_mode) in clean_state.items():
         _verify_clone_target(clone_dir / relative, relative, expected_bytes, expected_mode)
 
 
-def _run_control_tiers(
+def _run_tiers(
     tiers: Mapping[str, list[str]],
     clone_dir: Path,
     clone_env: Mapping[str, str],
@@ -648,11 +649,11 @@ def _run_control_tiers(
     results: dict[str, TierResult] = {}
     for name, command in tiers.items():
         verify_origin_unchanged(snapshot)
-        _verify_clone_clean_targets(clone_dir, clean_state)
+        _verify_clone_targets(clone_dir, clean_state)
         _release_db_stack_before_e2e(name, command, clone_dir, clone_env)
         results[name] = run_tier(command, cwd=clone_dir, env=clone_env)
         verify_origin_unchanged(snapshot)
-        _verify_clone_clean_targets(clone_dir, clean_state)
+        _verify_clone_targets(clone_dir, clean_state)
     return results
 
 
@@ -677,15 +678,8 @@ def _measure_one_in_clone(
     try:
         clone_target.write_bytes(mutated_bytes)
         os.chmod(clone_target, original_mode)
-        results: dict[str, TierResult] = {}
-        for name, command in tiers.items():
-            verify_origin_unchanged(snapshot)
-            _verify_clone_target(clone_target, relative, mutated_bytes, original_mode)
-            _release_db_stack_before_e2e(name, command, clone_dir, clone_env)
-            results[name] = run_tier(command, cwd=clone_dir, env=clone_env)
-            verify_origin_unchanged(snapshot)
-            _verify_clone_target(clone_target, relative, mutated_bytes, original_mode)
-        return results
+        expected = {**clean_state, relative: (mutated_bytes, original_mode)}
+        return _run_tiers(tiers, clone_dir, clone_env, snapshot, expected)
     finally:
         if clone_target.parent.is_dir():
             if clone_target.is_symlink():
@@ -719,12 +713,13 @@ def _display_path(path: Path) -> str:
 
 # Name the cheapest tier that caught the defect.
 def verdict(results: dict[str, TierResult]) -> str:
+    # A catch is usable only when every tier produced a conclusive result.
     for name, result in results.items():
-        if result.state == "red":
-            return f"caught:{name}"
-        if result.state != "green":
+        if result.state not in {"green", "red"}:
             return f"inconclusive:{name}"
-    return "missed"
+    return next(
+        (f"caught:{name}" for name, result in results.items() if result.state == "red"), "missed"
+    )
 
 
 # Name the defects this run catches later, or not at all, compared with the baseline.
@@ -783,6 +778,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         signal.signal(signal.SIGTERM, prev_sigterm)
 
 
+def _valid_catalogue(catalogue: dict[str, Any]) -> bool:
+    tiers = catalogue.get("tiers")
+    entries = catalogue.get("mutations")
+    if not isinstance(tiers, dict) or not tiers or not isinstance(entries, list) or not entries:
+        return False
+    for name, cmd in tiers.items():
+        if (
+            not name
+            or not isinstance(cmd, list)
+            or not cmd
+            or not all(isinstance(arg, str) for arg in cmd)
+        ):
+            return False
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not all(
+            isinstance(entry.get(k), str) for k in ("id", "file", "find", "replace")
+        ):
+            return False
+        if (
+            not entry["id"]
+            or entry["id"] in seen
+            or not entry["find"]
+            or entry["find"] == entry["replace"]
+        ):
+            return False
+        seen.add(entry["id"])
+    return isinstance(catalogue.get("subject"), str) and bool(catalogue["subject"])
+
+
 def _run_main(args: argparse.Namespace) -> int:
     catalogue_path = args.catalogue.resolve()
     if not _is_regular_file(catalogue_path):
@@ -795,6 +820,9 @@ def _run_main(args: argparse.Namespace) -> int:
         print(f"not measuring:\n  cannot read catalogue {catalogue_path}: {exc}")
         return 2
 
+    if not isinstance(catalogue, dict) or not _valid_catalogue(catalogue):
+        print("not measuring: expected named tiers and mutations with unique IDs and valid anchors")
+        return 2
     tiers: dict[str, list[str]] = catalogue["tiers"]
     selected = [
         entry for entry in catalogue["mutations"] if not args.only or entry["id"] in args.only
@@ -842,7 +870,7 @@ def _run_main(args: argparse.Namespace) -> int:
                 )
                 for rel in snapshot.targets
             }
-            control = _run_control_tiers(tiers, clone_dir, clone_env, snapshot, clean_state)
+            control = _run_tiers(tiers, clone_dir, clone_env, snapshot, clean_state)
             for name, result in control.items():
                 detail = (
                     f" ({result.first_error})"
@@ -878,7 +906,7 @@ def _run_main(args: argparse.Namespace) -> int:
                         f"{entry['id']:38s} {outcome:15s} "
                         f"{', '.join(dict.fromkeys(names))[:110]}{change}"
                     )
-                after = _run_control_tiers(tiers, clone_dir, clone_env, snapshot, clean_state)
+                after = _run_tiers(tiers, clone_dir, clone_env, snapshot, clean_state)
                 for name, result in after.items():
                     print(f"control after {name}: {result.state} in {result.seconds} s")
                 verify_origin_unchanged(snapshot)

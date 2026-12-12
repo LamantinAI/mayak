@@ -6,13 +6,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import String, Table
 
+from project.application.reference_task_dtos import ReferenceTaskResponse
 from project.application.reference_task_service import MAX_LIST_LIMIT, ReferenceTaskService
 from project.domain.exceptions import ValidationError
 from project.domain.ports import ReferenceTaskRepositoryPort
@@ -180,3 +182,17 @@ class TestWiring:
             p.startswith("/reference-tasks") for p in registered_paths(app_without_postgres)
         )
         assert app_without_postgres.state.services["reference_task_service"] is None
+
+
+@pytest.mark.unit
+def test_reference_task_dates_do_not_depend_on_the_database_timezone() -> None:
+    east = timezone(timedelta(hours=3))
+    row = replace(
+        _STORED,
+        created_at=_STORED.created_at.astimezone(east),
+        updated_at=_STORED.updated_at.astimezone(east),
+    )
+    assert (
+        ReferenceTaskResponse.from_domain(row).model_dump_json()
+        == ReferenceTaskResponse.from_domain(_STORED).model_dump_json()
+    )

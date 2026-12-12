@@ -88,6 +88,8 @@ def _init_fake_repo(
     repo = tmp_path / "repo"
     repo.mkdir()
     _git_cmd(repo, "init", "-q")
+    # Preserve the fixture's exact bytes regardless of the developer's autocrlf setting.
+    _git_cmd(repo, "config", "core.autocrlf", "false")
     for rel, content in files.items():
         path = repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -164,6 +166,8 @@ time.sleep(30)
     [
         ("assertion", 0),
         ("regression", 1),
+        ("late_setup_error", 2),
+        ("late_timeout", 2),
         ("setup_error", 2),
         ("failed_and_error", 2),
         ("infrastructure", 2),
@@ -178,13 +182,17 @@ def test_only_a_failed_test_is_a_catch_and_record_writes_unique_candidate(
     head = _git_cmd(repo, "rev-parse", "HEAD").stdout.strip()
     state_dir = tmp_path / "state"
     state_dir.mkdir()
+    command = [sys.executable, "-c", _TIER, str(state_dir)]
+    tiers = {"fast": [*command, scenario]}
+    if scenario.startswith("late_"):
+        tiers = {"fast": [*command, "assertion"], "second": [*command, scenario[5:]]}
     catalogue = _write_catalogue(
         tmp_path / "catalogue.json",
         [
             {"id": "d", "file": "code.py", "find": "ok = True", "replace": "broken"},
             {"id": "keep", "file": "code.py", "find": "ok = True", "replace": "other"},
         ],
-        {"fast": [sys.executable, "-c", _TIER, str(state_dir), scenario]},
+        tiers,
         {
             "d": {"verdict": "caught:fast"},
             "keep": {"verdict": "missed", "caught_by": {}},
@@ -549,3 +557,46 @@ def test_oserror_cleanup_failure_and_distinct_db_projects(
     (report_file,) = reports.glob("fake-*.json")
     payload = json.loads(report_file.read_text(encoding="utf-8"))
     assert payload["cleanup_errors"] == ["simulated clone teardown failure"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case", ["empty", "duplicate"])
+def test_invalid_catalogue_stops_before_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    item = {"id": "d", "file": "code.py", "find": "ok", "replace": "broken"}
+    cat = _write_catalogue(
+        tmp_path / "entries.json",
+        [item] if case == "empty" else [item, item],
+        {} if case == "empty" else {"fast": [sys.executable]},
+    )
+
+    def unexpected(*args: object) -> None:
+        pytest.fail("invalid catalogue reached Git preflight")
+
+    monkeypatch.setattr(run_mutations, "capture_origin_snapshot", unexpected)
+    assert run_mutations.main(["--catalogue", str(cat), "--record"]) == 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("unavailable", [True, False])
+def test_cleanup_handles_volume_only_and_inspection_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unavailable: bool
+) -> None:
+    compose = tmp_path / "compose.yaml"
+    compose.touch()
+    calls = []
+
+    def cli(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd[1])
+        return subprocess.CompletedProcess(
+            cmd, int(unavailable), "id" if cmd[1] == "volume" else "", "offline"
+        )
+
+    monkeypatch.setattr(run_mutations.shutil, "which", lambda *args, **kwargs: "docker")
+    monkeypatch.setattr(run_mutations.subprocess, "run", cli)
+    error = run_mutations._teardown_compose_stack("fixture", [compose], tmp_path, {})
+    if unavailable:
+        assert error and "offline" in error and "compose" not in calls
+    else:
+        assert error is None and calls == ["ps", "network", "volume", "compose"]

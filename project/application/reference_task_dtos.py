@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from pydantic import field_serializer
 
@@ -46,10 +46,10 @@ class ReferenceTaskResponse(CoreModel):
             updated_at=task.updated_at,
         )
 
-    # ISO 8601, rendered the way HealthResponse renders its timestamps.
+    # PostgreSQL returns timestamptz in its session zone. Keep reads identical to creates.
     @field_serializer("created_at", "updated_at")
     def serialize_timestamps(self, value: datetime) -> str:
-        return value.isoformat()
+        return value.astimezone(timezone.utc).isoformat() if value.tzinfo else value.isoformat()
 
 
 # An envelope, not a bare array: a top-level array cannot grow a pagination cursor without
