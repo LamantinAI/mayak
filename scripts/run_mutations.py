@@ -536,8 +536,6 @@ def _clone_compose_projects(clone_dir: Path) -> tuple[str, str]:
 def _teardown_compose_stack(
     proj: str, files: Sequence[Path], clone_dir: Path, clone_env: Mapping[str, str]
 ) -> str | None:
-    if not shutil.which("docker", path=clone_env.get("PATH")):
-        return None
     existing = [f for f in files if f.is_file()]
     if not existing:
         return None
@@ -596,7 +594,29 @@ def _release_db_stack_before_e2e(
         raise MutationConflictError(error)
 
 
-def _cleanup_clone(clone_root: Path, clone_dir: Path, clone_env: Mapping[str, str]) -> list[str]:
+def _docker_online(clone_dir: Path, env: Mapping[str, str]) -> bool:
+    if not any(
+        (clone_dir / "tests" / suite / "docker-compose.yml").is_file()
+        for suite in ("db", "functional")
+    ):
+        return False
+    try:
+        return (
+            subprocess.run(
+                ["docker", "version", "--format", "{{.Server.Version}}"],
+                env=dict(env),
+                capture_output=True,
+                timeout=15,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _cleanup_clone(
+    clone_root: Path, clone_dir: Path, clone_env: Mapping[str, str], docker_started_online: bool
+) -> list[str]:
     errors: list[str] = []
     db_proj, e2e_proj = _clone_compose_projects(clone_dir)
     stacks = (
@@ -609,10 +629,13 @@ def _cleanup_clone(clone_root: Path, clone_dir: Path, clone_env: Mapping[str, st
             ],
         ),
     )
-    for proj, files in stacks:
-        err = _teardown_compose_stack(proj, files, clone_dir, clone_env)
-        if err is not None:
-            errors.append(err)
+    # Local-only catalogues can run with Docker Desktop off. If the daemon was
+    # available at startup, losing contact during cleanup must block the record.
+    if docker_started_online or _docker_online(clone_dir, clone_env):
+        for proj, files in stacks:
+            err = _teardown_compose_stack(proj, files, clone_dir, clone_env)
+            if err is not None:
+                errors.append(err)
     if clone_root.exists():
         try:
             shutil.rmtree(clone_root)
@@ -857,7 +880,9 @@ def _run_main(args: argparse.Namespace) -> int:
     baseline: dict[str, Any] = catalogue.get("baseline", {}).get("results", {})
     early_exit: int | None = None
 
+    docker_started_online = False
     try:
+        docker_started_online = _docker_online(clone_dir, clone_env)
         prep_error = _prepare_clone_environment(clone_dir, clone_env, list(snapshot.targets))
         if prep_error is not None:
             print(f"not measuring:\n  {prep_error}")
@@ -917,7 +942,7 @@ def _run_main(args: argparse.Namespace) -> int:
         print("interrupted during mutation run")
         early_exit = 2
     finally:
-        cleanup_errors = _cleanup_clone(clone_root, clone_dir, clone_env)
+        cleanup_errors = _cleanup_clone(clone_root, clone_dir, clone_env, docker_started_online)
         cleaned = True
         for err in cleanup_errors:
             print(f"cleanup error: {err}")

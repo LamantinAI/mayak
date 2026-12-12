@@ -546,8 +546,10 @@ def test_oserror_cleanup_failure_and_distinct_db_projects(
 
     real_cleanup = run_mutations._cleanup_clone
 
-    def failing_cleanup(clone_root: Path, clone_dir: Path, clone_env: Any) -> list[str]:
-        real_cleanup(clone_root, clone_dir, clone_env)
+    def failing_cleanup(
+        clone_root: Path, clone_dir: Path, clone_env: Any, online: bool
+    ) -> list[str]:
+        real_cleanup(clone_root, clone_dir, clone_env, online)
         return ["simulated clone teardown failure"]
 
     monkeypatch.setattr(run_mutations, "_cleanup_clone", failing_cleanup)
@@ -593,10 +595,25 @@ def test_cleanup_handles_volume_only_and_inspection_error(
             cmd, int(unavailable), "id" if cmd[1] == "volume" else "", "offline"
         )
 
-    monkeypatch.setattr(run_mutations.shutil, "which", lambda *args, **kwargs: "docker")
     monkeypatch.setattr(run_mutations.subprocess, "run", cli)
     error = run_mutations._teardown_compose_stack("fixture", [compose], tmp_path, {})
     if unavailable:
         assert error and "offline" in error and "compose" not in calls
     else:
         assert error is None and calls == ["ps", "network", "volume", "compose"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("online_at_start", [False, True])
+def test_local_only_cleanup_distinguishes_daemon_loss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, online_at_start: bool
+) -> None:
+    root = tmp_path / "disposable"
+    clone = root / "repo"
+    (clone / "tests/db").mkdir(parents=True)
+    (clone / "tests/db/docker-compose.yml").touch()
+    monkeypatch.setattr(run_mutations, "_docker_online", lambda *_: False)
+    monkeypatch.setattr(run_mutations, "_teardown_compose_stack", lambda *_: "offline")
+    errors = run_mutations._cleanup_clone(root, clone, {}, online_at_start)
+    assert bool(errors) == online_at_start
+    assert not root.exists()
