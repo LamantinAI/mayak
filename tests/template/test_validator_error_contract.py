@@ -232,6 +232,7 @@ class TestFailureRuleRegression:
             "migrations.head_drift",
             "migrations.multiple_heads",
             "migrations.broken_revision_graph",
+            "migrations.root_mismatch",
             "project_context.invalid_json",
             "script_paths.broken_reference",
             "skills_frontmatter.missing_frontmatter",

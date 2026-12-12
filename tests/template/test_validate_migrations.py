@@ -964,3 +964,101 @@ class TestEffectivePostgresPreflightAndReachability:
         monkeypatch.setattr(subprocess, "run", fake_run)
         assert collect_migration_issues(tmp_path, require_database=True) == []
         assert [cmd[-1] for cmd in ran] == ["head", "check"]
+
+    @pytest.mark.unit
+    def test_full_validator_rejects_foreign_missing_and_broken_roots_before_db(
+        self,
+        clean_env: None,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import psycopg
+        import scripts.validate_migrations as validate_migrations
+        from scripts.validate_migrations import (
+            _issue_to_payload,
+            format_migration_issue_lines,
+            get_migrations_rule_playbook,
+        )
+
+        checkout_a = tmp_path / "a" / "service"
+        checkout_b = tmp_path / "b" / "service"
+        checkout_a.mkdir(parents=True)
+        checkout_b.mkdir(parents=True)
+        broken_link = tmp_path / "broken_root"
+        broken_link.symlink_to(tmp_path / "does_not_exist")
+        missing_dir = tmp_path / "missing_root"
+        same_link = tmp_path / "same_root"
+        same_link.symlink_to(checkout_a)
+
+        monkeypatch.setattr(validate_migrations, "ROOT_DIR", checkout_a)
+        calls: list[str] = []
+
+        def fake_precheck(*_args: object, **_kwargs: object) -> list[object]:
+            calls.append("precheck")
+            return []
+
+        def fake_foreign() -> None:
+            calls.append("foreign")
+            return None
+
+        def fake_run(cmd: object) -> None:
+            calls.append(getattr(cmd, "name", "unknown"))
+
+        def fake_connect(*_args: object, **_kwargs: object) -> None:
+            calls.append("connect")
+
+        monkeypatch.setattr(validate_migrations, "collect_migration_precheck_issues", fake_precheck)
+        monkeypatch.setattr(validate_migrations, "_foreign_revision_issue", fake_foreign)
+        monkeypatch.setattr(validate_migrations, "_run_command", fake_run)
+        monkeypatch.setattr(psycopg, "connect", fake_connect)
+
+        for bad_root in (checkout_b, missing_dir, broken_link):
+            for pg_enabled in ("true", "false"):
+                monkeypatch.setenv("POSTGRES_ENABLED", pg_enabled)
+                issues = validate_migrations.collect_migration_issues(
+                    bad_root, require_database=False
+                )
+                assert len(issues) == 1
+                issue = issues[0]
+                assert (issue.rule_id, issue.command_name, issue.severity, issue.returncode) == (
+                    "migrations.root_mismatch",
+                    "root",
+                    "error",
+                    1,
+                )
+                rendered = "\n".join(format_migration_issue_lines(issue))
+                assert "No database connection or Alembic command was executed." in rendered
+                assert "unreachable" not in rendered.lower()
+                assert "recreate" not in rendered.lower()
+                payload = _issue_to_payload(issue)
+                assert payload["rule_id"] == "migrations.root_mismatch"
+                assert payload["severity"] == "error"
+
+        assert calls == []
+        playbook = get_migrations_rule_playbook("migrations.root_mismatch")
+        assert playbook is not None
+        assert "no database action" in str(playbook["suggested_fix"]).lower()
+        assert "drop" not in str(playbook["suggested_fix"]).lower()
+
+        # Equivalent symlink pointing at ROOT_DIR proceeds normally into precheck and Alembic once.
+        monkeypatch.setenv("POSTGRES_ENABLED", "true")
+        assert validate_migrations.collect_migration_issues(same_link, require_database=True) == []
+        assert calls == ["precheck", "foreign", "upgrade-head", "check"]
+
+    @pytest.mark.unit
+    def test_doctor_rule_playbook_supports_root_mismatch(self) -> None:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT_DIR / "scripts" / "doctor_ai_context.py"),
+                "--rule",
+                "migrations.root_mismatch",
+            ],
+            cwd=ROOT_DIR,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert "migrations.root_mismatch" in proc.stdout
+        assert "validate_migrations.py" in proc.stdout

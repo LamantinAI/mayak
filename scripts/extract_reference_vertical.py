@@ -87,7 +87,7 @@ HISTORICAL_ADRS = frozenset({"docs/adr/ADR-010-what-the-gates-do-not-see.md"})
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "87fde1370e37eb60dc0e076341aded2d383ce21421191d80d5f4b265bada23f8",
     "scripts/check_product_from_template.py": "35cfa1f27f2649be0eebedfcc4689032f5ae558b6a3473f919a31211deab86b4",
-    "scripts/extract_reference_vertical.py": "f75415d17ed70e09afbf03f4ec7a87d8e77bcb162e95a509f3a04587cc455492",
+    "scripts/extract_reference_vertical.py": "ae04f806a9947cead084266f9f21e9e91f8109b01f28d9d4eb04393e4f98f5b9",
     "scripts/run_mutations.py": "3ce90ff6906daff31c69115f19a9f9707df1ee22e9999e6e1468f5e13d12de71",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
@@ -109,13 +109,13 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_validate_cbm.py": "9f795ca6b3fea0efbcfc4a336a925b981e013d74ec5c32f9ab4779dbc1426997",
     "tests/template/test_validate_dependencies.py": "969bc7b858c7b22e0390017e0b7c1f1d92a592f6f1233c7f8ce68e81ecc5df57",
     "tests/template/test_validate_endpoint_wiring.py": "3927886f1f7f4952b6f1a31e5e62f95524e08ace3d14b172a6923211ae326122",
-    "tests/template/test_validate_migrations.py": "354efb44577fb2ced8078bc2c7fe2ffa529a4390e913a9b21a1646f6fde7eac1",
+    "tests/template/test_validate_migrations.py": "3226de683a4d75683e1b47d953ddde2f87729217b201e39ef37809f1275a1986",
     "tests/template/test_validate_module_sizes.py": "9170f4ba8c1d00cbd0fe19178d61e15a5716ee36cbf254abc220e63fdd951b3a",
     "tests/template/test_validate_repository_metadata.py": "62d4466021142087d9336929cdc970af7734188ebf1ada3b8e1ab0ef6063991b",
     "tests/template/test_validate_runtime_ownership.py": "6b5dd1c70fcd25b0fd62e175a904ed61f0e165b61cdd80afb763501aa549c1e2",
     "tests/template/test_validate_secrets.py": "3ffd5e701066ac6f47fea7e2fa560c2a80a0adb651bec0a18489db335f0c2674",
     "tests/template/test_validate_test_quality.py": "aec440fbfa42e237c39af516287e558982aba1639ca08569c505ed05e970cce8",
-    "tests/template/test_validator_error_contract.py": "8c978439e040d46ff25eaa6b04cbf652afdebf266a853dbc429eef68159ffb5d",
+    "tests/template/test_validator_error_contract.py": "0a733772182f4a3ce000dc0da8c6a62dd52e582a3be918cf7fca97d0ef59d53e",
     "tests/template/test_verify_blocked.py": "6b7172e9d83e0d643919c178a8cca595305d6dc57a80667b28901d2fc6fe96e7",
 }
 

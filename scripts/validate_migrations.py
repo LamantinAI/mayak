@@ -228,6 +228,27 @@ _MIGRATIONS_RULE_PLAYBOOKS: dict[str, dict[str, object]] = {
             "Stop once `alembic history` lists every revision without a warning."
         ),
     },
+    "migrations.root_mismatch": {
+        "meaning": (
+            "collect_migration_issues received a root_dir outside this validator's checkout. "
+            "Full validation uses this checkout's alembic.ini and settings, so running against "
+            "another tree would validate the wrong revisions; no database action was taken."
+        ),
+        "suggested_fix": (
+            "Run `uv run python scripts/validate_migrations.py` from the target checkout so "
+            "Alembic validates that tree's own configuration and revisions. No database action "
+            "occurred."
+        ),
+        "read_first": ["alembic.ini", "scripts/validate_migrations.py"],
+        "smallest_command_to_rerun": "uv run python scripts/validate_migrations.py",
+        "likely_fix_shape": (
+            "Invoke scripts/validate_migrations.py from the checkout being validated."
+        ),
+        "next_checks": ["uv run python scripts/validate_migrations.py"],
+        "stop_widening_condition": (
+            "Stop once the validator runs from the target checkout's own root."
+        ),
+    },
 }
 
 
@@ -658,6 +679,11 @@ def _remediation_messages(command_name: str) -> list[str]:
             "Rerun this gate alone: uv run python scripts/validate_migrations.py --require-database",
             "Playbook: uv run python scripts/doctor_ai_context.py --rule migrations.database_required",
         ]
+    if command_name == "root":
+        return [
+            "No database connection or Alembic command was executed.",
+            "Run `uv run python scripts/validate_migrations.py` from the target checkout instead.",
+        ]
     return [
         "Inspect the failing Alembic command output and correct the migration state before retrying."
     ]
@@ -694,6 +720,14 @@ def format_migration_issue_lines(issue: MigrationIssue) -> list[str]:
     return lines
 
 
+# Compare two directory paths by physical filesystem identity (follows symlinks; rejects missing paths).
+def _same_physical_dir(candidate: Path, expected: Path) -> bool:
+    try:
+        return candidate.is_dir() and expected.is_dir() and os.path.samefile(candidate, expected)
+    except OSError:
+        return False
+
+
 # Read-only preflight shared by verify_change (before expensive stages) and collect_migration_issues.
 # Walks the offline Alembic graph first, honours POSTGRES_ENABLED=false without connecting, and
 # probes the effective PostgreSQL target without running any SQL, DDL, or migrations.
@@ -702,7 +736,7 @@ def collect_migration_precheck_issues(
     require_database: bool | None = None,
 ) -> list[MigrationIssue]:
     target_root = ROOT_DIR if root_dir is None else root_dir
-    use_default_root = target_root.resolve() == ROOT_DIR.resolve()
+    use_default_root = _same_physical_dir(target_root, ROOT_DIR)
     # The one part of this gate that needs no database runs first, ahead of both
     # skips below. A second head and a dangling down_revision are defects of the files in
     # alembic/versions/, readable without connecting — running this after the skips would let a
@@ -778,6 +812,19 @@ def collect_migration_issues(
     root_dir: Path,
     require_database: bool | None = None,
 ) -> list[MigrationIssue]:
+    if not _same_physical_dir(root_dir, ROOT_DIR):
+        return [
+            MigrationIssue(
+                rule_id="migrations.root_mismatch",
+                command_name="root",
+                message=(
+                    f"requested root {root_dir} does not match this validator's checkout "
+                    f"{ROOT_DIR}; no database connection or Alembic command was executed."
+                ),
+                returncode=1,
+                severity="error",
+            )
+        ]
     precheck_issues = collect_migration_precheck_issues(root_dir, require_database=require_database)
     if precheck_issues:
         return precheck_issues
