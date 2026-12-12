@@ -267,13 +267,15 @@ quality-gates-steps:
 update-deps:
 	$(UV) lock
 
-# The dependency audit is a hard gate. Each temporary exception must identify its
-# exact pin, UTC expiry, advisory links and tracking issue. Remove it with the fix.
-# 2026-12-12 through 2026-12-18 UTC, orjson 3.11.9 only:
-# https://github.com/LamantinAI/mayak/issues/53
-# https://osv.dev/vulnerability/PYSEC-2026-4403
-# https://osv.dev/vulnerability/PYSEC-2026-4405
-# https://osv.dev/vulnerability/PYSEC-2026-4406
+# Run the dependency CVE audit. Hard gate as of 2026-08-24: any pip-audit finding fails the
+# build. It was informational from introduction until then, because legacy pinned versions of
+# langchain/fastapi/etc. carried known CVEs that needed per-CVE triage before they could fail a
+# build outright. That list is empty now — verified with `make audit-deps`, which prints
+# "No known vulnerabilities found" and exits 0 — and this target's own note above said to promote
+# it the day the list emptied, so this is that promotion, not a change of policy.
+# If a new CVE lands that cannot be fixed the same day, the exception belongs here, pinned with a
+# date and a link to the advisory and the tracking issue — never by lowering this back to
+# informational, which is how a real CVE and an unreachable tool look identical again.
 #
 # `--with pip-audit` matters: pip-audit is declared nowhere as a project dependency, so calling it
 # bare (`$(UV) run pip-audit`) never starts it, and a trailing `|| true` would swallow the spawn
@@ -299,14 +301,7 @@ audit-deps: ## Validation | Audit the locked dependencies for known CVEs (pip-au
 		echo "audit-deps: uv export failed, so nothing was audited"; \
 		exit 1; \
 	fi; \
-	set --; \
-	today=$$(date -u +%Y%m%d); \
-	if [ "$$today" -ge 20261212 ] && [ "$$today" -lt 20261219 ] && \
-		[ "$$(awk '/^orjson==/ {print $$1}' "$$requirements")" = "orjson==3.11.9" ]; then \
-		set -- --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406; \
-		echo "audit-deps: orjson 3.11.9 exception until 2026-12-19 00:00 UTC (Mayak #53): $$*"; \
-	fi; \
-	$(UV) run --with $(PIP_AUDIT) pip-audit --disable-pip --requirement "$$requirements" "$$@"; \
+	$(UV) run --with $(PIP_AUDIT) pip-audit --disable-pip --requirement "$$requirements"; \
 	audit_status=$$?; \
 	if [ $$audit_status -ne 0 ]; then \
 		echo "audit-deps: pip-audit exited $$audit_status"; \

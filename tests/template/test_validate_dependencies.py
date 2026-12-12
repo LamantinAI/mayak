@@ -91,7 +91,7 @@ class TestUndeclaredImportIsReported:
         )
         runtime = tmp_path / "project" / "core"
         runtime.mkdir(parents=True)
-        (runtime / "module.py").write_text("import orjson\n", encoding="utf-8")
+        (runtime / "module.py").write_text("import meteorjson\n", encoding="utf-8")
 
         issues = collect_dependency_issues(tmp_path)
 
@@ -109,14 +109,14 @@ class TestUndeclaredImportIsReported:
         runtime = tmp_path / "project" / "core"
         runtime.mkdir(parents=True)
         (runtime / "module.py").write_text(
-            'import importlib\n\n_json = importlib.import_module("orjson")\n',
+            'import importlib\n\n_json = importlib.import_module("meteorjson")\n',
             encoding="utf-8",
         )
 
         issues = collect_dependency_issues(tmp_path)
 
         assert [issue.rule_id for issue in issues] == ["dependencies.undeclared_import"]
-        assert "orjson" in issues[0].message
+        assert "meteorjson" in issues[0].message
 
     @pytest.mark.unit
     def test_a_method_named_like_an_import_is_not_reported(self, tmp_path: Path) -> None:
@@ -133,7 +133,7 @@ class TestUndeclaredImportIsReported:
             "\n"
             "\n"
             "registry = Registry()\n"
-            '_loaded = registry.import_module("orjson")\n',
+            '_loaded = registry.import_module("meteorjson")\n',
             encoding="utf-8",
         )
 

@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
-import orjson
+import meteorjson
 import pytest
 from pydantic import AnyHttpUrl
 from starlette.testclient import TestClient
@@ -111,7 +111,7 @@ class TestFormatterRedactionNet:
             "exception_message": f"token={_FAKE_KEY}",
         }
 
-        entry = orjson.loads(NDJSONFormatter().format(record))
+        entry = meteorjson.loads(NDJSONFormatter().format(record))
 
         assert _FAKE_KEY not in entry["data"]["exception_message"]
 
@@ -129,7 +129,7 @@ class TestFormatterRedactionNet:
             exc_info=None,
         )
 
-        entry = orjson.loads(NDJSONFormatter().format(record))
+        entry = meteorjson.loads(NDJSONFormatter().format(record))
 
         assert "hunter2" not in entry["msg"]
 
@@ -146,7 +146,7 @@ class TestFormatterRedactionNet:
             exc_info=None,
         )
 
-        entry = orjson.loads(NDJSONFormatter().format(record))
+        entry = meteorjson.loads(NDJSONFormatter().format(record))
 
         assert entry["msg"] == f"opened {_FAKE_DSN}"
 

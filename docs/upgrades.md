@@ -19,7 +19,7 @@ and let each row's check tell you whether your copy already has the change. Port
 
 | since | pull requests | what the batch was |
 |---|---|---|
-| 1.3.7 | root-mismatch guard in full migration validator (A01), isolated-clone template mutation runner with separate `--record` candidate output (A02), telemetry-resilient per-attempt LLM logging (B03), class-based logging context managers with closable root-scoped exception deduplication (B04), consistent multi-root HTTP trace summary binding and incomplete-with-error rendering (A04) | **Porting the 1.3.7 changes** below; A02 is template-only (do not port when `scripts/run_mutations.py` was removed). |
+| 1.3.7 | JSON dependency migration (meteorjson and a refreshed LangSmith lock), root-mismatch guard in full migration validator (A01), isolated-clone template mutation runner with separate `--record` candidate output (A02), telemetry-resilient per-attempt LLM logging (B03), class-based logging context managers with closable root-scoped exception deduplication (B04), consistent multi-root HTTP trace summary binding and incomplete-with-error rendering (A04) | **Porting the 1.3.7 changes** below; A02 is template-only (do not port when `scripts/run_mutations.py` was removed). |
 | 1.3.6 | batched pre-test E2E database cleanup with `_seed_after_truncate` hook, `[tool.coverage.report].omit` parity under subprocess coverage, historical `ADR-010` preserved verbatim on vertical extraction | **Porting the 1.3.6 changes** below; `tests/functional/conftest.py` is replaced whole when the service never changed it. |
 | 1.3.5 | `make serve` (a start command that never migrates), the release-and-rollback recipe with its opt-in previous-release check, `verify: BLOCKED` when Docker E2E cannot run, coverage of lines reached only through a subprocess | **Porting the 1.3.5 changes** below; `scripts/verify_change.py` is replaced whole when the service never changed it. |
 | 1.3.4 | early read-only Alembic graph and PostgreSQL preflight in `make verify`, env-only and `CI=true` reachability without `.env`, non-loopback `.env` and bad-config diagnostics | **Porting the 1.3.4 changes** below; `scripts/validate_migrations.py` and `scripts/verify_change.py` are replaced whole when the service never changed them. |
@@ -43,7 +43,15 @@ lines below, in the same pull request.
 
 The reference is `git -C <mayak> diff v1.3.6 v1.3.7`. No business API, database table, Alembic
 revision, `/health/ready` status policy, raw NDJSON event format, `entrypoint.sh` mode, coverage
-threshold (`60%` / `80%`), or dependency set changes.
+threshold (`60%` / `80%`) changes.
+
+**JSON dependency migration.** Replace `orjson` with `meteorjson==3.13.0` in the project
+dependencies and use `import meteorjson` in the serializer, NDJSON formatter and their tests.
+Update any service-specific imports too. Run `uv lock --upgrade-package langsmith==0.16.12`
+and `uv sync --frozen`. Confirm that `uv tree --frozen` contains no remaining dependency on
+`orjson`, run `make audit-deps`, and rebuild images from the refreshed lock. Check redaction
+and JSON log output before deploying. The [maintainer](https://pypi.org/project/meteorjson/)
+commits to support through May 31, 2027. Reassess the dependency before that date.
 
 | Change | Affected paths & what to port | Independent verification |
 |---|---|---|
