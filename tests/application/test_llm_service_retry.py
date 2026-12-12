@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 from openai import (
     APIConnectionError,
@@ -67,6 +67,13 @@ class _RetryHarness(LLMServiceLiveMixin):
     _settings: Any
 
     _logger: Any
+
+
+_HI: list[BaseMessage] = [HumanMessage(content="hi")]
+
+
+def _logged_successes(instance: _RetryHarness) -> list[bool]:
+    return [call.kwargs["success"] for call in instance._logger.log_llm_call.call_args_list]
 
 
 def _build_instance(
@@ -165,9 +172,7 @@ class TestRetryPolicy:
             await instance._call_llm_with_retry([HumanMessage(content="hi")])
 
         assert instance._bound_llm.ainvoke.await_count == 1
-        assert [c.kwargs["success"] for c in instance._logger.log_llm_call.call_args_list] == [
-            False
-        ]
+        assert _logged_successes(instance) == [False]
 
     @pytest.mark.unit
     async def test_uninitialised_provider_is_named(self, test_settings: FixtureSettings) -> None:
@@ -175,7 +180,7 @@ class TestRetryPolicy:
         instance._bound_llm = None
 
         with pytest.raises(Exception, match="not initialized"):
-            await instance._call_llm_with_retry([HumanMessage(content="hi")])
+            await instance._call_llm_with_retry(_HI)
 
         assert instance._logger.log_llm_call.call_count == 0
 
@@ -327,9 +332,7 @@ class TestProviderErrorsBecomeDomainErrors:
         # A subclass of ExternalServiceError: the caller's own credentials were never in question.
         assert isinstance(raised.value, ExternalServiceError)
         assert instance._bound_llm.ainvoke.await_count == 1
-        assert [c.kwargs["success"] for c in instance._logger.log_llm_call.call_args_list] == [
-            False
-        ]
+        assert _logged_successes(instance) == [False]
 
     @pytest.mark.unit
     @pytest.mark.parametrize(
@@ -392,9 +395,7 @@ class TestProviderErrorsBecomeDomainErrors:
 
         assert raised.value is provider_error
         assert not isinstance(raised.value, ExternalServiceError)
-        assert [c.kwargs["success"] for c in instance._logger.log_llm_call.call_args_list] == [
-            False
-        ]
+        assert _logged_successes(instance) == [False]
 
     @pytest.mark.unit
     async def test_the_permanent_failure_is_still_logged_before_it_is_translated(
@@ -452,41 +453,16 @@ class TestTokenAccounting:
 # truncated reply (finish_reason="length") otherwise looks identical to a complete one.
 class TestFinishReasonReachesTheLog:
     @pytest.mark.unit
-    async def test_finish_reason_is_read_from_response_metadata(
-        self, test_settings: FixtureSettings
+    @pytest.mark.parametrize("finish_reason", ["length", "stop", None])
+    async def test_finish_reason_reaches_the_log(
+        self, test_settings: FixtureSettings, finish_reason: str | None
     ) -> None:
-        reply = AIMessage(content="ok", response_metadata={"finish_reason": "length"})
-        instance = _build_instance(test_settings, return_value=reply)
-
+        meta = {"finish_reason": finish_reason} if finish_reason is not None else {}
+        instance = _build_instance(
+            test_settings, return_value=AIMessage(content="ok", response_metadata=meta)
+        )
         await instance._call_llm_with_retry([HumanMessage(content="hi")])
-
-        kwargs = instance._logger.log_llm_call.call_args.kwargs
-        assert kwargs["finish_reason"] == "length"
-
-    # The field is not special-cased to only the truncated value — every reply carries it.
-    @pytest.mark.unit
-    async def test_a_normal_stop_reason_reaches_the_log_too(
-        self, test_settings: FixtureSettings
-    ) -> None:
-        reply = AIMessage(content="ok", response_metadata={"finish_reason": "stop"})
-        instance = _build_instance(test_settings, return_value=reply)
-
-        await instance._call_llm_with_retry([HumanMessage(content="hi")])
-
-        kwargs = instance._logger.log_llm_call.call_args.kwargs
-        assert kwargs["finish_reason"] == "stop"
-
-    # A mock runnable or a future provider that omits response_metadata must not crash.
-    @pytest.mark.unit
-    async def test_a_reply_with_no_response_metadata_logs_finish_reason_none(
-        self, test_settings: FixtureSettings
-    ) -> None:
-        instance = _build_instance(test_settings, return_value=AIMessage(content="ok"))
-
-        await instance._call_llm_with_retry([HumanMessage(content="hi")])
-
-        kwargs = instance._logger.log_llm_call.call_args.kwargs
-        assert kwargs["finish_reason"] is None
+        assert instance._logger.log_llm_call.call_args.kwargs["finish_reason"] == finish_reason
 
 
 @pytest.mark.unit

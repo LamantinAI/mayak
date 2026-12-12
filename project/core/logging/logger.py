@@ -16,7 +16,6 @@ from typing import Any, Literal, Optional, cast
 from project.domain.exceptions import describe_rejection, is_client_rejection
 from project.core.logging.context import (
     ContextData,
-    SpanStats,
     get_current_context,
     get_current_span,
     get_span_stats,
@@ -101,40 +100,54 @@ class _SpanScope:
         root: bool,
         metadata: dict[str, LogValue],
     ) -> None:
-        self._logger = logger
-        self._name = name
-        self._input_params = input_params
-        self._level = level
-        self._root = root
-        self._metadata = metadata
+        self._logger, self._name, self._input_params = logger, name, input_params
+        self._level, self._root, self._metadata = level, root, metadata
+        self._tokens: tuple[Any, ...] = ()
         self._parent_span_id: Optional[str] = None
-        self._is_root_span = False
-        self._span_level = logging.INFO
-        self._emit_lifecycle = False
         self._caller: Optional[CallerInfo] = None
-        self._start_ns = 0
-        self._span_id = ""
         self._ctx: Optional[SpanContext] = None
-        self._stats_token: Optional[contextvars.Token[Optional[SpanStats]]] = None
-        self._logged_token: Optional[contextvars.Token[Optional[list[BaseException]]]] = None
-        self._span_tokens: Optional[
-            tuple[contextvars.Token[Optional[str]], contextvars.Token[Optional[str]]]
-        ] = None
+        self._is_root_span = self._emit_lifecycle = False
+        self._span_level, self._start_ns, self._span_id = logging.INFO, 0, ""
 
     def _reset_tokens(
         self, error_id_token: Optional[contextvars.Token[Optional[str]]] = None
     ) -> None:
         if error_id_token is not None:
             reset_current_error_id(error_id_token)
-        if self._logged_token is not None:
-            reset_logged_exceptions(self._logged_token)
-            self._logged_token = None
-        if self._stats_token is not None:
-            reset_span_stats(self._stats_token)
-            self._stats_token = None
-        if self._span_tokens is not None:
-            reset_span(*self._span_tokens)
-            self._span_tokens = None
+        if not self._tokens:
+            return
+        span_tok, name_tok, stats_tok, logged_tok = self._tokens
+        self._tokens = ()
+        if logged_tok is not None:
+            reset_logged_exceptions(logged_tok)
+        if stats_tok is not None:
+            reset_span_stats(stats_tok)
+        reset_span(span_tok, name_tok)
+
+    def _emit_span_event(
+        self,
+        event_type: EventType,
+        msg: str,
+        event_id: str,
+        level: int,
+        caller: Optional[CallerInfo],
+        data: LogPayload,
+        exc_info: bool = False,
+        **extra: LogValue,
+    ) -> None:
+        self._logger.log_event(
+            event_type,
+            msg,
+            level=level,
+            exc_info=exc_info,
+            event_id=event_id,
+            _caller=caller,
+            data=data,
+            span_id=self._span_id,
+            parent_span_id=self._parent_span_id,
+            name=self._name,
+            **extra,
+        )
 
     def __enter__(self) -> SpanContext:
         parent_span_id, _ = get_current_span()
@@ -142,39 +155,31 @@ class _SpanScope:
         # INFO lifecycle events, a summary and its own counters across ASGI servers and tests.
         self._parent_span_id = None if self._root else parent_span_id
         self._is_root_span = self._parent_span_id is None
-        self._span_level = (
-            self._level
-            if self._level is not None
-            else (logging.INFO if self._is_root_span else logging.DEBUG)
-        )
-        # Avoid building a filtered DEBUG start/finish pair. Keep context, timing and errors because
-        # a root's summary still counts visible spans, filtered spans and errors separately.
+        default_level = logging.INFO if self._is_root_span else logging.DEBUG
+        self._span_level = default_level if self._level is None else self._level
         self._emit_lifecycle = self._logger.isEnabledFor(self._span_level)
         self._caller = self._logger._resolve_caller() if self._emit_lifecycle else None
         self._start_ns = time.perf_counter_ns()
         self._span_id = uuid.uuid4().hex
         self._ctx = SpanContext(self._span_id)
 
-        if self._is_root_span:
-            self._stats_token = init_span_stats()
-            self._logged_token = init_logged_exceptions()
-        self._span_tokens = set_span(self._span_id, self._name)
+        stats_tok = init_span_stats() if self._is_root_span else None
+        logged_tok = init_logged_exceptions() if self._is_root_span else None
+        span_tok, name_tok = set_span(self._span_id, self._name)
+        self._tokens = (span_tok, name_tok, stats_tok, logged_tok)
 
         if self._emit_lifecycle:
             start_data: LogPayload = {**self._metadata}
             if self._input_params is not None:
                 start_data["input_params"] = self._input_params
             try:
-                self._logger.log_event(
+                self._emit_span_event(
                     EventType.FLOW_START,
                     f"Span started: {self._name}",
-                    level=self._span_level,
-                    event_id="span.start",
-                    _caller=self._caller,
-                    data=start_data,
-                    span_id=self._span_id,
-                    parent_span_id=self._parent_span_id,
-                    name=self._name,
+                    "span.start",
+                    self._span_level,
+                    self._caller,
+                    start_data,
                 )
             except BaseException:
                 self._reset_tokens()
@@ -194,7 +199,6 @@ class _SpanScope:
             if exc_val is None:
                 self._finish_ok(ctx, duration_ms)
             elif isinstance(exc_val, Exception):
-                # A logging failure while handling an exception must never mask the original error.
                 with contextlib.suppress(Exception):
                     error_id = uuid.uuid4().hex
                     if ctx is not None:
@@ -222,23 +226,19 @@ class _SpanScope:
             finish_data: LogPayload = {**self._metadata}
             if ctx is not None and ctx.output:
                 finish_data["output"] = ctx.output
-            self._logger.log_event(
+            self._emit_span_event(
                 EventType.FLOW_END,
                 f"Span finished: {self._name} ({round(duration_ms, 1)}ms)",
-                level=self._span_level,
-                event_id="span.finish",
-                _caller=self._caller,
-                data=finish_data,
-                span_id=self._span_id,
-                parent_span_id=self._parent_span_id,
+                "span.finish",
+                self._span_level,
+                self._caller,
+                finish_data,
                 duration_ms=round(duration_ms, 3),
-                name=self._name,
             )
             if not self._is_root_span:
                 increment_span_stat("child_span_count")
         elif not self._is_root_span:
             increment_span_stat("filtered_child_span_count")
-
         if self._is_root_span:
             status_code = _extract_status_code(ctx.output if ctx is not None else {})
             self._logger._emit_request_summary(
@@ -260,19 +260,16 @@ class _SpanScope:
             increment_span_stat("child_span_count")
         caller = self._caller or self._logger._resolve_caller()
         write_traceback = not rejection and not is_exception_logged(exc_val)
-        self._logger.log_event(
+        self._emit_span_event(
             EventType.ISSUE_WARNING if rejection else EventType.ISSUE_ERROR,
             f"Span {'rejected' if rejection else 'failed'}: {self._name} ({type(exc_val).__name__})",
-            level=logging.WARNING if rejection else logging.ERROR,
+            "span.error",
+            logging.WARNING if rejection else logging.ERROR,
+            caller,
+            self._metadata,
             exc_info=write_traceback,
-            event_id="span.error",
-            _caller=caller,
-            data=self._metadata,
-            span_id=self._span_id,
-            parent_span_id=self._parent_span_id,
             error_id=error_id,
             duration_ms=round(duration_ms, 3),
-            name=self._name,
             error_message=describe_rejection(exc_val) if rejection else str(exc_val),
             exception_type=type(exc_val).__name__,
             client_rejection=rejection,

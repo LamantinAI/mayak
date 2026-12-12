@@ -33,6 +33,10 @@ class SpanNode:
     # in this renderer reads it.
     input_params: dict[str, Any] = field(default_factory=dict)
     seq: int = 0
+    order: int = 0
+    completed: bool = False
+    meta: dict[str, str] = field(default_factory=dict)
+    summary: dict[str, Any] | None = None
     children: list[SpanNode | LeafEvent] = field(default_factory=list)
 
 
@@ -42,6 +46,8 @@ class LeafEvent:
     span_id: str
     summary: str
     seq: int = 0
+    order: int = 0
+    is_failure: bool = False
 
 
 _VENDOR_MARKERS = ("site-packages", "/.venv/", "<frozen ")
@@ -145,21 +151,24 @@ def _parse_events(
     return filtered, _trace_meta(auto_trace_id or "", filtered)
 
 
+def _extract_start_meta(ev: dict[str, Any]) -> dict[str, str]:
+    data = ev.get("data", {}) if isinstance(ev.get("data"), dict) else {}
+    params = data.get("input_params", {}) if isinstance(data.get("input_params"), dict) else {}
+    return {
+        "session_id": str(ev.get("session_id") or ""),
+        "user_id": str(ev.get("user_id") or ""),
+        "method": str(data.get("method") or params.get("method") or ""),
+        "path": str(data.get("path") or params.get("path") or ""),
+    }
+
+
 # The header facts of one trace's events — one place for the single and the all-traces view.
 def _trace_meta(trace_id: str, filtered: list[dict[str, Any]]) -> dict[str, Any]:
     # The first start event has the request metadata. Its lifecycle parent has no trace ID.
     meta: dict[str, Any] = {"trace_id": trace_id}
     for ev in filtered:
         if ev.get("event_id") == "span.start":
-            meta["session_id"] = ev.get("session_id", "")
-            meta["user_id"] = ev.get("user_id", "")
-            data = ev.get("data", {})
-            # Accept both the middleware's nested inputs and the flat format used by older spans.
-            params = (
-                data.get("input_params", {}) if isinstance(data.get("input_params"), dict) else {}
-            )
-            meta["method"] = data.get("method") or params.get("method", "")
-            meta["path"] = data.get("path") or params.get("path", "")
+            meta.update(_extract_start_meta(ev))
             break
     return meta
 
@@ -167,93 +176,83 @@ def _trace_meta(trace_id: str, filtered: list[dict[str, Any]]) -> dict[str, Any]
 # ==================== TREE BUILDING ====================
 
 
-def _build_tree(
+def _build_trace_forest(
     events: list[dict[str, Any]],
-) -> tuple[list[SpanNode], dict[str, Any] | None]:
+) -> tuple[list[SpanNode], list[dict[str, Any]], list[LeafEvent]]:
     spans: dict[str, SpanNode] = {}
     leaves: list[LeafEvent] = []
-    summary: dict[str, Any] | None = None
+    summaries: list[dict[str, Any]] = []
 
-    for ev in events:
+    def _span(sid: str, name: str, order: int) -> SpanNode:
+        node = spans.get(sid)
+        if node is None:
+            node = SpanNode(span_id=sid, name=name or "?", order=order)
+            spans[sid] = node
+        return node
+
+    for idx, ev in enumerate(events):
         eid = ev.get("event_id", "")
         data = ev.get("data", {}) if isinstance(ev.get("data"), dict) else {}
         seq = ev.get("seq", 0)
+        sid = ev.get("span_id", "")
 
-        if eid == "span.start" and ev.get("span_name", "").startswith(_TOOL_SPAN_PREFIX):
-            # Build tool nodes from the start event to keep inputs even when the call is interrupted.
-            sid = ev.get("span_id", "")
-            node = spans.get(sid)
-            if node is None:
-                node = SpanNode(span_id=sid, name=ev.get("span_name", "?"))
-                spans[sid] = node
-            params = data.get("input_params")
-            if isinstance(params, dict):
-                node.input_params = params
-            # Use the start position until a finish or error records the final position.
-            node.seq = seq
-            # Keep an unfinished tool attached to its request. A finish/error can update the parent.
-            node.parent_span_id = ev.get("parent_span_id")
+        if eid == "span.start":
+            sname = ev.get("span_name", "")
+            if sname == "http_request" or sname.startswith(_TOOL_SPAN_PREFIX):
+                node = _span(sid, sname, idx)
+                node.parent_span_id = ev.get("parent_span_id")
+                node.seq = seq
+                if sname.startswith(_TOOL_SPAN_PREFIX) and isinstance(
+                    data.get("input_params"), dict
+                ):
+                    node.input_params = data["input_params"]
+                if sname == "http_request":
+                    node.meta = _extract_start_meta(ev)
 
-        elif eid == "span.finish":
-            sid = ev.get("span_id", "")
-            node = spans.get(sid)
-            if node is None:
-                node = SpanNode(span_id=sid, name=ev.get("span_name", "?"))
-                spans[sid] = node
+        elif eid in ("span.finish", "span.error"):
+            node = _span(sid, ev.get("span_name", "?"), idx)
             node.duration_ms = ev.get("duration_ms")
             node.parent_span_id = ev.get("parent_span_id")
-            node.output = data.get("output", {}) if isinstance(data.get("output"), dict) else {}
             node.seq = seq
-
-        elif eid == "span.error":
-            sid = ev.get("span_id", "")
-            node = spans.get(sid)
-            if node is None:
-                node = SpanNode(span_id=sid, name=ev.get("span_name", "?"))
-                spans[sid] = node
-            node.duration_ms = ev.get("duration_ms")
-            node.parent_span_id = ev.get("parent_span_id")
-            node.client_rejection = bool(data.get("client_rejection", False))
-            # A rejection's error_message is its type and the field it names (ADR-013), which
-            # says more than the type alone; a failure's is raw text, so its type is shown.
-            if node.client_rejection:
-                node.error = data.get("error_message") or data.get("exception_type", "error")
+            node.completed = True
+            if eid == "span.finish":
+                node.output = data.get("output", {}) if isinstance(data.get("output"), dict) else {}
             else:
-                node.error = data.get("exception_type", data.get("error_message", "error"))
-            node.error_site = _last_own_frame(ev.get("exc_traceback"))
-            # WARNING with a rejection marker is a 4xx; unmarked WARNING is an interruption.
-            node.interrupted = ev.get("level") == "WARNING" and not node.client_rejection
-            node.seq = seq
+                node.client_rejection = bool(data.get("client_rejection", False))
+                node.error = (
+                    data.get("error_message") or data.get("exception_type", "error")
+                    if node.client_rejection
+                    else data.get("exception_type", data.get("error_message", "error"))
+                )
+                node.error_site = _last_own_frame(ev.get("exc_traceback"))
+                node.interrupted = ev.get("level") == "WARNING" and not node.client_rejection
 
         elif eid == "request.summary":
-            summary = ev
+            summaries.append(ev)
 
         elif eid == "llm.call":
             model = data.get("model", "?")
             dur = ev.get("duration_ms", data.get("duration_ms"))
             ok = data.get("success", True)
-            # Successful transport can still carry a truncated answer. Mark that outcome separately.
-            finish_reason = data.get("finish_reason")
-            truncated = bool(ok) and finish_reason == "length"
+            truncated = bool(ok) and data.get("finish_reason") == "length"
             mark = "✗" if not ok else ("⚠" if truncated else "✓")
             dur_str = f"({dur}ms) " if dur is not None else ""
             reason_str = " finish_reason=length" if truncated else ""
             leaves.append(
                 LeafEvent(
-                    span_id=ev.get("span_id", ""),
+                    span_id=sid,
                     summary=f"llm.call {model} {dur_str}{mark}{reason_str}",
                     seq=seq,
+                    order=idx,
                 )
             )
 
         elif eid.startswith(("critical.", "error.", "client_error.")):
-            # Attach the failure detail to the span so the reader can see why the request failed.
             failure = data.get("failure_type") or data.get("error_type") or eid
             exception_type = data.get("exception_type", "")
             detail = (
                 data.get("exception_message") or data.get("rejection") or data.get("message") or ""
             )
-            # A 422 names its fields and why each failed; the values stay out (ADR-013).
             failed_fields = data.get("validation_errors")
             if isinstance(failed_fields, list) and failed_fields:
                 named = ", ".join(
@@ -262,76 +261,99 @@ def _build_tree(
                     if isinstance(item, dict)
                 )
                 detail = f"{detail}: {named}" if detail else named
-            # Give a routine client rejection a distinct mark and keep its cause visible.
             mark = next(m for prefix, m in _LEAF_MARKS.items() if eid.startswith(prefix))
-            head = f"{mark} {failure}"
-            if exception_type:
-                head = f"{head} [{exception_type}]"
+            head = f"{mark} {failure}" + (f" [{exception_type}]" if exception_type else "")
             leaves.append(
                 LeafEvent(
-                    span_id=ev.get("span_id", ""),
+                    span_id=sid,
                     summary=f"{head}: {detail}" if detail else head,
                     seq=seq,
+                    order=idx,
+                    is_failure=eid.startswith(("critical.", "error.")),
                 )
             )
 
         elif eid.startswith("metric."):
             name = data.get("metric_name", eid)
-            val = data.get("value", "?")
-            unit = data.get("unit", "")
             leaves.append(
                 LeafEvent(
-                    span_id=ev.get("span_id", ""),
-                    summary=f"metric {name}={val}{unit}",
+                    span_id=sid,
+                    summary=f"metric {name}={data.get('value', '?')}{data.get('unit', '')}",
                     seq=seq,
+                    order=idx,
                 )
             )
 
         elif eid.startswith("api.call."):
-            # Extract HTTP method from event_id (api.call.POST.http://...) or data
-            eid_tail = eid[len("api.call.") :]  # "POST.http://..."
+            eid_tail = eid[len("api.call.") :]
             method = eid_tail.split(".")[0] if eid_tail else data.get("method", "?")
             endpoint = data.get("endpoint", "")
-            # Use short service name from last URL path segment
             service = endpoint.rsplit("/", 1)[-1] if "/" in endpoint else endpoint
-            status = data.get("status_code", "?")
             dur = ev.get("duration_ms", data.get("duration_ms"))
             dur_str = f"({dur}ms) " if dur is not None else ""
             leaves.append(
                 LeafEvent(
-                    span_id=ev.get("span_id", ""),
-                    summary=f"api.call {method} {service} {dur_str}→ {status}",
+                    span_id=sid,
+                    summary=f"api.call {method} {service} {dur_str}→ {data.get('status_code', '?')}",
                     seq=seq,
+                    order=idx,
                 )
             )
 
-    # Attach leaves to their parent span
     leaf_by_span: dict[str, list[LeafEvent]] = defaultdict(list)
     for leaf in leaves:
         leaf_by_span[leaf.span_id].append(leaf)
 
-    # Build parent-child relationships
     roots: list[SpanNode] = []
     for node in spans.values():
-        # Attach leaf events as children
         if node.span_id in leaf_by_span:
             node.children.extend(leaf_by_span[node.span_id])
-
-        # A missing parent can be the lifecycle span outside this trace. Treat the request as a root.
+        # A missing parent can be an external parent span outside this trace. Treat it as a root.
         if node.parent_span_id is None or node.parent_span_id not in spans:
             roots.append(node)
         else:
             spans[node.parent_span_id].children.append(node)
 
-    roots.sort(key=lambda n: n.seq)
+    # Order HTTP/root spans by first appearance (span.start order) regardless of completion order.
+    roots.sort(key=lambda n: n.order)
 
-    # The exception handler logs outside the closed span. Attach that cause to the request root.
     orphans = [leaf for leaf in leaves if leaf.span_id not in spans]
-    if orphans and roots:
-        roots[0].children.extend(orphans)
+    unbound_leaves: list[LeafEvent] = []
+    if orphans:
+        if len(roots) == 1:
+            roots[0].children.extend(orphans)
+        else:
+            unbound_leaves = orphans
 
-    # Sort children by seq for correct ordering
     for node in spans.values():
-        node.children.sort(key=lambda c: c.seq)
+        node.children.sort(key=lambda c: (c.seq, c.order))
 
+    # Attach each request.summary by data.root_span_id, then event span_id, then unique root.
+    root_by_id = {root.span_id: root for root in roots if root.span_id}
+    unbound_summaries: list[dict[str, Any]] = []
+    for ev in summaries:
+        sdata = ev.get("data", {}) if isinstance(ev.get("data"), dict) else {}
+        raw_root_id = sdata.get("root_span_id")
+        if raw_root_id is not None:
+            if isinstance(raw_root_id, str) and raw_root_id in root_by_id:
+                root_by_id[raw_root_id].summary = ev
+            else:
+                unbound_summaries.append(ev)
+        elif isinstance(ev.get("span_id"), str) and ev["span_id"] in root_by_id:
+            root_by_id[ev["span_id"]].summary = ev
+        elif len(roots) == 1:
+            roots[0].summary = ev
+        else:
+            unbound_summaries.append(ev)
+
+    return roots, unbound_summaries, unbound_leaves
+
+
+def _build_tree(
+    events: list[dict[str, Any]],
+) -> tuple[list[SpanNode], dict[str, Any] | None]:
+    roots, unbound_summaries, _ = _build_trace_forest(events)
+    summary = next((r.summary for r in roots if r.summary is not None), None)
+    if summary is None and unbound_summaries:
+        summary = unbound_summaries[-1]
     return roots, summary

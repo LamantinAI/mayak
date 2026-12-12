@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 from typing import Any, Iterable
 
@@ -12,7 +11,8 @@ from project.core.logging.enums import RequestOutcome
 from project.core.logging.trace_tree import (
     LeafEvent,
     SpanNode,
-    _build_tree,
+    _build_trace_forest,
+    _build_tree as _build_tree,
     _parse_events,
     _trace_events,
     _trace_meta,
@@ -39,38 +39,31 @@ def _clipped(value: str) -> str:
     return f"{flattened[:_MAX_ARG_CHARS]}… (+{len(flattened) - _MAX_ARG_CHARS} chars)"
 
 
+def _error_suffix(node: SpanNode) -> str:
+    mark = "⊘" if node.interrupted else ("⚠" if node.client_rejection else "✗")
+    return f" {mark} {node.error}" + (f" at {node.error_site}" if node.error_site else "")
+
+
 def _render_span_line(node: SpanNode) -> str:
     sid = f"[{node.span_id[:8]}] " if node.span_id else ""
     dur = f"({node.duration_ms}ms)" if node.duration_ms is not None else ""
     if node.error:
-        # Mark interruptions and client rejections separately from server failures.
-        if node.interrupted:
-            mark = "⊘"
-        elif node.client_rejection:
-            mark = "⚠"
-        else:
-            mark = "✗"
-        suffix = f" {mark} {node.error}"
-        if node.error_site:
-            suffix = f"{suffix} at {node.error_site}"
+        suffix = _error_suffix(node)
     else:
-        out_parts = []
-        for k, v in node.output.items():
-            if isinstance(v, (int, float, bool)):
-                out_parts.append(f"{k}={v}")
-            elif isinstance(v, str):
-                out_parts.append(f'{k}="{v}"')
+        out_parts = [
+            f"{k}={v}" if isinstance(v, (int, float, bool)) else f'{k}="{v}"'
+            for k, v in node.output.items()
+            if isinstance(v, (int, float, bool, str))
+        ]
         suffix = f" → {', '.join(out_parts)}" if out_parts else ""
 
-    # Compact tool arguments show scalars only; clip strings to keep the tree readable.
     args_suffix = ""
     if node.name.startswith(_TOOL_SPAN_PREFIX) and node.input_params:
-        arg_parts = []
-        for k, v in node.input_params.items():
-            if isinstance(v, (int, float, bool)):
-                arg_parts.append(f"{k}={v}")
-            elif isinstance(v, str):
-                arg_parts.append(f'{k}="{_clipped(v)}"')
+        arg_parts = [
+            f"{k}={v}" if isinstance(v, (int, float, bool)) else f'{k}="{_clipped(v)}"'
+            for k, v in node.input_params.items()
+            if isinstance(v, (int, float, bool, str))
+        ]
         if arg_parts:
             args_suffix = f" ({', '.join(arg_parts)})"
 
@@ -128,27 +121,77 @@ def format_trace_for_llm(
     return _format_events(events, meta)
 
 
+def _subtree_has_failure(node: SpanNode) -> bool:
+    if node.error and not node.interrupted and not node.client_rejection:
+        return True
+    return any(
+        child.is_failure if isinstance(child, LeafEvent) else _subtree_has_failure(child)
+        for child in node.children
+    )
+
+
+def _format_summary_lines(summary: dict[str, Any]) -> list[str]:
+    sdata = summary.get("data", {}) if isinstance(summary.get("data"), dict) else {}
+    spans = sdata.get("child_span_count", 0)
+    filtered = sdata.get("filtered_child_span_count", 0)
+    hidden = (
+        f" (+{filtered} below the log level, not written)"
+        if isinstance(filtered, int) and filtered > 0
+        else ""
+    )
+    status = _summary_status(sdata)
+    status_code = sdata.get("status_code")
+    if status_code is not None:
+        status = f"{status} {status_code}"
+    lines = [
+        f"request.summary: {spans} spans{hidden}, {sdata.get('llm_calls', 0)} llm_calls, "
+        f"{sdata.get('error_count', 0)} errors → {status}"
+    ]
+    if hidden:
+        lines.append("  Use level=logging.INFO for an important span you need in this trace.")
+    return lines
+
+
+def _render_root_block(root: SpanNode, cancelled_status: str) -> list[str]:
+    summary_data = (
+        root.summary.get("data", {})
+        if root.summary and isinstance(root.summary.get("data"), dict)
+        else {}
+    )
+    summary_status = _summary_status(summary_data) if root.summary else None
+    root_failed = _subtree_has_failure(root) or (
+        summary_status is not None and summary_status not in _ROUTINE_STATUSES | {cancelled_status}
+    )
+    root_cancelled = not root_failed and summary_status == cancelled_status
+
+    sid = f"[{root.span_id[:8]}] " if root.span_id else ""
+    dur = f"({root.duration_ms}ms)" if root.duration_ms is not None else ""
+    if root.error:
+        mark = _error_suffix(root)
+    elif root_failed:
+        mark = " ✗"
+    elif root_cancelled:
+        mark = " ⊘"
+    elif not root.completed and root.summary is None:
+        mark = " INCOMPLETE"
+    else:
+        mark = " ✓"
+
+    lines = [f"{sid}{root.name} {dur}{mark}".strip()]
+    for i, child in enumerate(root.children):
+        lines.extend(_render_tree(child, "", i == len(root.children) - 1))
+    if root.summary:
+        lines.extend(_format_summary_lines(root.summary))
+    return lines
+
+
 # The text of one trace from its already parsed events and their _trace_meta.
 def _format_events(events: list[dict[str, Any]], meta: dict[str, Any]) -> str:
-    roots, summary = _build_tree(events)
+    roots, unbound_summaries, unbound_leaves = _build_trace_forest(events)
     if not roots:
         return "(no spans found)"
 
-    # The framework can handle a failure outside the span. Use its events and summary too.
-    summary_data = (
-        summary.get("data", {}) if summary and isinstance(summary.get("data"), dict) else {}
-    )
-    # Cancellation is distinct from a server failure.
     cancelled_status = RequestOutcome.CANCELLED.value.upper()
-    summary_status = _summary_status(summary_data)
-    trace_failed = any(
-        ev.get("event_id", "").startswith(("critical.", "error."))
-        or (ev.get("event_id") == "span.error" and ev.get("level") != "WARNING")
-        for ev in events
-    ) or summary_status not in _ROUTINE_STATUSES | {cancelled_status}
-    trace_cancelled = not trace_failed and summary_status == cancelled_status
-
-    # Header
     parts: list[str] = []
     tid = meta.get("trace_id", "")[:8]
     header_parts = [f"[Trace: {tid}]"]
@@ -158,62 +201,36 @@ def _format_events(events: list[dict[str, Any]], meta: dict[str, Any]) -> str:
         header_parts.append(f"[User: {meta['user_id']}]")
     parts.append(" ".join(header_parts))
 
-    if meta.get("method"):
-        parts.append(f"{meta['method']} {meta.get('path', '')}")
+    if len(roots) == 1:
+        root = roots[0]
+        method = root.meta.get("method") or meta.get("method", "")
+        path = root.meta.get("path") or meta.get("path", "")
+        if method:
+            parts.append(f"{method} {path}")
+        parts.append("")
+        parts.extend(_render_root_block(root, cancelled_status))
+    else:
+        for root in roots:
+            parts.append("")
+            method = root.meta.get("method", "")
+            tags = [
+                f"[{label}: {root.meta[key]}]"
+                for key, label in (("session_id", "Session"), ("user_id", "User"))
+                if root.meta.get(key) and root.meta.get(key) != meta.get(key)
+            ]
+            heading = f"{method} {root.meta.get('path', '')}".strip()
+            if tags:
+                heading = f"{heading} {' '.join(tags)}".strip()
+            if heading:
+                parts.append(heading)
+            parts.extend(_render_root_block(root, cancelled_status))
 
-    parts.append("")  # blank line
-
-    # Root spans
-    for root in roots:
-        # Root span line (no connector prefix)
-        sid = f"[{root.span_id[:8]}] " if root.span_id else ""
-        dur = f"({root.duration_ms}ms)" if root.duration_ms is not None else ""
-        # The root needs its own rendering without a connector, including the error and location.
-        if root.error:
-            # A non-HTTP root can raise a domain rejection directly. Keep the child-span semantics.
-            if root.interrupted:
-                root_mark = "⊘"
-            elif root.client_rejection:
-                root_mark = "⚠"
-            else:
-                root_mark = "✗"
-            mark = f" {root_mark} {root.error}"
-            # Root failures carry their actionable location.
-            if root.error_site:
-                mark = f"{mark} at {root.error_site}"
-        elif trace_failed:
-            mark = " ✗"
-        else:
-            mark = " ⊘" if trace_cancelled else " ✓"
-        parts.append(f"{sid}{root.name} {dur}{mark}".strip())
-
-        # Children
-        for i, child in enumerate(root.children):
-            child_is_last = i == len(root.children) - 1
-            parts.extend(_render_tree(child, "", child_is_last))
-
-    # Summary line
-    if summary:
-        sdata = summary.get("data", {}) if isinstance(summary.get("data"), dict) else {}
-        spans = sdata.get("child_span_count", 0)
-        filtered = sdata.get("filtered_child_span_count", 0)
-        hidden = (
-            f" (+{filtered} below the log level, not written)"
-            if isinstance(filtered, int) and filtered > 0
-            else ""
-        )
-        llm_calls = sdata.get("llm_calls", 0)
-        errors = sdata.get("error_count", 0)
-        status = _summary_status(sdata)
-        status_code = sdata.get("status_code")
-        if status_code is not None:
-            status = f"{status} {status_code}"
-        parts.append(
-            f"request.summary: {spans} spans{hidden}, {llm_calls} llm_calls, {errors} errors → {status}"
-        )
-
-        if hidden:
-            parts.append("  Use level=logging.INFO for an important span you need in this trace.")
+    if unbound_leaves or unbound_summaries:
+        parts.extend(["", "[Unbound events]"])
+        for leaf in unbound_leaves:
+            parts.append(f"  {leaf.summary}")
+        for summary in unbound_summaries:
+            parts.extend(_format_summary_lines(summary))
 
     return "\n".join(parts)
 
@@ -251,18 +268,8 @@ def trace_inventory(lines: Iterable[str]) -> tuple[list[str], set[str], set[str]
     cancelled: set[str] = set()
     cancelled_status = RequestOutcome.CANCELLED.value.upper()
 
-    for raw in lines:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            ev = json.loads(raw)
-        except (json.JSONDecodeError, ValueError):
-            continue
-        tid = ev.get("trace_id")
-        if not tid:
-            continue
-
+    for ev in _trace_events(lines):
+        tid = ev["trace_id"]
         eid = ev.get("event_id", "")
         if eid == "span.start" and ev.get("span_name") == "http_request" and tid not in seen:
             trace_ids.append(tid)
@@ -276,14 +283,13 @@ def trace_inventory(lines: Iterable[str]) -> tuple[list[str], set[str], set[str]
                     cancelled.add(tid)
             else:
                 failed.add(tid)
-        elif eid.startswith("critical.") or eid.startswith("error."):
+        elif eid.startswith(("critical.", "error.")):
             failed.add(tid)
         elif eid == "request.summary":
             data = ev.get("data", {}) if isinstance(ev.get("data"), dict) else {}
             status = _summary_status(data)
             if status == cancelled_status:
                 cancelled.add(tid)
-            # A client rejection belongs outside the failure count.
             elif status not in _ROUTINE_STATUSES:
                 failed.add(tid)
 

@@ -24,231 +24,102 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI_PATH = ROOT_DIR / "alembic.ini"
 
 
+_DEFAULT_RERUN = "uv run python scripts/validate_migrations.py"
+
+
+def _playbook(
+    meaning: str,
+    suggested_fix: str,
+    read_first: list[str],
+    likely_fix_shape: str,
+    stop_widening_condition: str,
+    *,
+    rerun: str = _DEFAULT_RERUN,
+    next_checks: list[str] | None = None,
+) -> dict[str, object]:
+    return {
+        "meaning": meaning,
+        "suggested_fix": suggested_fix,
+        "read_first": read_first,
+        "smallest_command_to_rerun": rerun,
+        "likely_fix_shape": likely_fix_shape,
+        "next_checks": next_checks if next_checks is not None else [rerun],
+        "stop_widening_condition": stop_widening_condition,
+    }
+
+
 # Stable rule_id → playbook mapping for migration validator failures.
 _MIGRATIONS_RULE_PLAYBOOKS: dict[str, dict[str, object]] = {
-    "migrations.head_drift": {
-        "meaning": (
-            "Alembic check reports that the SQLAlchemy metadata is out of sync with the latest "
-            "revision. Schema changes in the ORM are not yet captured by an Alembic revision."
-        ),
-        "suggested_fix": (
-            "Run `make autogenerate-migration MSG=describe_change` to scaffold a new revision, "
-            "review the generated upgrade/downgrade ops, and commit the file."
-        ),
-        "read_first": [
-            "alembic/versions/",
-            "project/infrastructure/persistence/orm_models.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_migrations.py",
-        "likely_fix_shape": (
-            "Add the missing Alembic revision capturing the SQLAlchemy metadata change."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_migrations.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": ("Stop once `alembic check` reports no detected changes."),
-    },
-    "migrations.upgrade_failure": {
-        "meaning": (
-            "Alembic upgrade head failed against the local database. A revision's upgrade op is "
-            "broken, or the schema it expects to find is not the schema that is there."
-        ),
-        "suggested_fix": (
-            "Read the traceback for the revision that failed, fix that revision's upgrade op, "
-            "and rerun the validator. If the failure is `Can't locate revision identified by`, "
-            "the database is ahead of this branch rather than broken — see "
-            "migrations.foreign_revision, which reports that case on its own."
-        ),
-        "read_first": [
-            "alembic/versions/",
-            "alembic.ini",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_migrations.py",
-        "likely_fix_shape": (
-            "Repair the failing revision. Recreating the database is not a fix here: on a "
-            "database more than one checkout can reach, it drops the schema those branches "
-            "migrated, and this rule's own cause survives it anyway."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_migrations.py",
-        ],
-        "stop_widening_condition": (
-            "Stop once `alembic upgrade head` succeeds against the local database."
-        ),
-    },
-    "migrations.foreign_revision": {
-        "meaning": (
-            "The database is stamped with a revision this branch's alembic/versions/ does not "
-            "contain. Something else migrated it — most often another worktree of this "
-            "repository, on a branch that has a revision this one has not merged yet. Alembic "
-            "cannot compute a path from a revision it has never seen, so `upgrade head` fails "
-            "with `Can't locate revision identified by` and says nothing about why."
-        ),
-        "suggested_fix": (
-            "Catch up rather than roll back. `git fetch` and merge the branch that owns the "
-            "revision named in the message, so your own alembic/versions/ contains it. If this "
-            "checkout needs a database nobody else is using, `make db-up-worktree` gives it one "
-            "on its own port and volume. To move this database back instead, `alembic downgrade "
-            "<a revision both branches share>` — and only when nothing else is using it."
-        ),
-        "read_first": [
-            "alembic/versions/",
-            ".env",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_migrations.py",
-        "likely_fix_shape": (
-            "Merge the branch that owns the stamped revision, or give this worktree its own "
-            "database. Recreating the shared one destroys the schema another branch migrated."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_migrations.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop once the stamped revision is one this branch's alembic/versions/ contains."
-        ),
-    },
-    "migrations.database_unreachable": {
-        "meaning": (
-            "Alembic could not connect to the configured database. Validator skipped without "
-            "actually verifying migrations — common in dev/CI environments without Postgres. "
-            "Non-fatal locally by design (see database_skip_is_allowed); the message this rule "
-            "carries opens with a 'MIGRATIONS NOT VERIFIED' banner precisely because that design "
-            "choice must not read as a pass — see _NOT_VERIFIED_BANNER in validate_migrations.py "
-            "for what silently reading as one already cost."
-        ),
-        "suggested_fix": (
-            "Start a database for this checkout alone (`make db-up-worktree`) and rerun, or "
-            "accept the skip — `migrations.database_unreachable` is non-fatal by design."
-        ),
-        "read_first": [
-            "docker-compose.yml",
-            ".env.sample",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_migrations.py",
-        "likely_fix_shape": (
-            "Provision a reachable Postgres or accept the skip status as informational."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_migrations.py",
-        ],
-        "stop_widening_condition": ("Stop once Postgres is reachable OR the skip is acknowledged."),
-    },
-    "migrations.database_disabled": {
-        "meaning": (
-            "This project set POSTGRES_ENABLED=false, so it declares no relational store and "
-            "the migration gate has nothing to verify. Informational, never blocking."
-        ),
-        "suggested_fix": (
-            "Nothing to fix. If this project does need PostgreSQL, set POSTGRES_ENABLED=true "
-            "in .env and rerun."
-        ),
-        "read_first": [
-            ".env",
-            "AGENTS.md",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_migrations.py",
-        "likely_fix_shape": "No change expected; flip POSTGRES_ENABLED only if the project really uses a database.",
-        "next_checks": [
-            "uv run python scripts/validate_migrations.py",
-        ],
-        "stop_widening_condition": (
-            "Stop immediately — this status is informational and blocks nothing."
-        ),
-    },
-    "migrations.database_required": {
-        "meaning": (
-            "Alembic could not connect while this run had to verify migrations: under `make "
-            "verify`, with --require-database, or with CI=true. MIGRATIONS_ALLOW_SKIP=1 relaxes "
-            "only CI; under the other two it changes nothing. Skipping here would let a broken "
-            "revision chain reach main with a green pipeline."
-        ),
-        "suggested_fix": (
-            "For this checkout, `make db-up-worktree` (after `make init-project` without a .env) "
-            "and rerun. For a CI job, add a Postgres service to it; for a target set explicitly "
-            "through POSTGRES_*, start or fix that database."
-        ),
-        "read_first": [".env", "Makefile", ".github/workflows/ci.yml"],
-        "smallest_command_to_rerun": "uv run python scripts/validate_migrations.py --require-database",
-        "likely_fix_shape": (
-            "Start the database this run points at: `make db-up-worktree` for this checkout; "
-            "for CI, add or repair the job's Postgres service and its POSTGRES_* environment."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_migrations.py --require-database",
-        ],
-        "stop_widening_condition": (
-            "Stop once the validator actually runs `alembic upgrade head` and `alembic check`."
-        ),
-    },
-    "migrations.multiple_heads": {
-        "meaning": (
-            "alembic/versions/ holds more than one head: two revisions share a down_revision, "
-            "so `alembic upgrade head` has no single target and refuses to run. Read from the "
-            "files alone — this check needs no database and runs before the skip an "
-            "unreachable one would trigger."
-        ),
-        "suggested_fix": (
-            "Point the newer revision's down_revision at the other head, or run "
-            "`uv run alembic -c alembic.ini merge heads -m describe_merge` to add a merge "
-            "revision."
-        ),
-        "read_first": [
-            "alembic/versions/",
-        ],
-        "smallest_command_to_rerun": "uv run alembic -c alembic.ini heads",
-        "likely_fix_shape": ("Rewrite one down_revision so the revisions form a single chain."),
-        "next_checks": [
-            "uv run alembic -c alembic.ini heads",
-            "uv run python scripts/validate_migrations.py",
-        ],
-        "stop_widening_condition": ("Stop once `alembic heads` prints exactly one revision."),
-    },
-    "migrations.broken_revision_graph": {
-        "meaning": (
-            "Alembic cannot walk alembic/versions/: a down_revision names a revision that does "
-            "not exist, or a revision file fails to import. Read from the files alone, without "
-            "a database."
-        ),
-        "suggested_fix": (
-            "Fix the down_revision or the import error the message names; "
-            "`uv run alembic -c alembic.ini history` shows the chain Alembic can see."
-        ),
-        "read_first": [
-            "alembic/versions/",
-        ],
-        "smallest_command_to_rerun": "uv run alembic -c alembic.ini history",
-        "likely_fix_shape": ("Correct one revision id so every down_revision resolves."),
-        "next_checks": [
-            "uv run alembic -c alembic.ini history",
-            "uv run python scripts/validate_migrations.py",
-        ],
-        "stop_widening_condition": (
-            "Stop once `alembic history` lists every revision without a warning."
-        ),
-    },
-    "migrations.root_mismatch": {
-        "meaning": (
-            "collect_migration_issues received a root_dir outside this validator's checkout. "
-            "Full validation uses this checkout's alembic.ini and settings, so running against "
-            "another tree would validate the wrong revisions; no database action was taken."
-        ),
-        "suggested_fix": (
-            "Run `uv run python scripts/validate_migrations.py` from the target checkout so "
-            "Alembic validates that tree's own configuration and revisions. No database action "
-            "occurred."
-        ),
-        "read_first": ["alembic.ini", "scripts/validate_migrations.py"],
-        "smallest_command_to_rerun": "uv run python scripts/validate_migrations.py",
-        "likely_fix_shape": (
-            "Invoke scripts/validate_migrations.py from the checkout being validated."
-        ),
-        "next_checks": ["uv run python scripts/validate_migrations.py"],
-        "stop_widening_condition": (
-            "Stop once the validator runs from the target checkout's own root."
-        ),
-    },
+    "migrations.head_drift": _playbook(
+        "Alembic check reports that the SQLAlchemy metadata is out of sync with the latest revision. Schema changes in the ORM are not yet captured by an Alembic revision.",
+        "Run `make autogenerate-migration MSG=describe_change` to scaffold a new revision, review the generated upgrade/downgrade ops, and commit the file.",
+        ["alembic/versions/", "project/infrastructure/persistence/orm_models.py"],
+        "Add the missing Alembic revision capturing the SQLAlchemy metadata change.",
+        "Stop once `alembic check` reports no detected changes.",
+        next_checks=[_DEFAULT_RERUN, "make quality-gates"],
+    ),
+    "migrations.upgrade_failure": _playbook(
+        "Alembic upgrade head failed against the local database. A revision's upgrade op is broken, or the schema it expects to find is not the schema that is there.",
+        "Read the traceback for the revision that failed, fix that revision's upgrade op, and rerun the validator. If the failure is `Can't locate revision identified by`, the database is ahead of this branch rather than broken — see migrations.foreign_revision, which reports that case on its own.",
+        ["alembic/versions/", "alembic.ini"],
+        "Repair the failing revision. Recreating the database is not a fix here: on a database more than one checkout can reach, it drops the schema those branches migrated, and this rule's own cause survives it anyway.",
+        "Stop once `alembic upgrade head` succeeds against the local database.",
+    ),
+    "migrations.foreign_revision": _playbook(
+        "The database is stamped with a revision this branch's alembic/versions/ does not contain. Something else migrated it — most often another worktree of this repository, on a branch that has a revision this one has not merged yet. Alembic cannot compute a path from a revision it has never seen, so `upgrade head` fails with `Can't locate revision identified by` and says nothing about why.",
+        "Catch up rather than roll back. `git fetch` and merge the branch that owns the revision named in the message, so your own alembic/versions/ contains it. If this checkout needs a database nobody else is using, `make db-up-worktree` gives it one on its own port and volume. To move this database back instead, `alembic downgrade <a revision both branches share>` — and only when nothing else is using it.",
+        ["alembic/versions/", ".env"],
+        "Merge the branch that owns the stamped revision, or give this worktree its own database. Recreating the shared one destroys the schema another branch migrated.",
+        "Stop once the stamped revision is one this branch's alembic/versions/ contains.",
+        next_checks=[_DEFAULT_RERUN, "make quality-gates"],
+    ),
+    "migrations.database_unreachable": _playbook(
+        "Alembic could not connect to the configured database. Validator skipped without actually verifying migrations — common in dev/CI environments without Postgres. Non-fatal locally by design (see database_skip_is_allowed); the message this rule carries opens with a 'MIGRATIONS NOT VERIFIED' banner precisely because that design choice must not read as a pass — see _NOT_VERIFIED_BANNER in validate_migrations.py for what silently reading as one already cost.",
+        "Start a database for this checkout alone (`make db-up-worktree`) and rerun, or accept the skip — `migrations.database_unreachable` is non-fatal by design.",
+        ["docker-compose.yml", ".env.sample"],
+        "Provision a reachable Postgres or accept the skip status as informational.",
+        "Stop once Postgres is reachable OR the skip is acknowledged.",
+    ),
+    "migrations.database_disabled": _playbook(
+        "This project set POSTGRES_ENABLED=false, so it declares no relational store and the migration gate has nothing to verify. Informational, never blocking.",
+        "Nothing to fix. If this project does need PostgreSQL, set POSTGRES_ENABLED=true in .env and rerun.",
+        [".env", "AGENTS.md"],
+        "No change expected; flip POSTGRES_ENABLED only if the project really uses a database.",
+        "Stop immediately — this status is informational and blocks nothing.",
+    ),
+    "migrations.database_required": _playbook(
+        "Alembic could not connect while this run had to verify migrations: under `make verify`, with --require-database, or with CI=true. MIGRATIONS_ALLOW_SKIP=1 relaxes only CI; under the other two it changes nothing. Skipping here would let a broken revision chain reach main with a green pipeline.",
+        "For this checkout, `make db-up-worktree` (after `make init-project` without a .env) and rerun. For a CI job, add a Postgres service to it; for a target set explicitly through POSTGRES_*, start or fix that database.",
+        [".env", "Makefile", ".github/workflows/ci.yml"],
+        "Start the database this run points at: `make db-up-worktree` for this checkout; for CI, add or repair the job's Postgres service and its POSTGRES_* environment.",
+        "Stop once the validator actually runs `alembic upgrade head` and `alembic check`.",
+        rerun="uv run python scripts/validate_migrations.py --require-database",
+    ),
+    "migrations.multiple_heads": _playbook(
+        "alembic/versions/ holds more than one head: two revisions share a down_revision, so `alembic upgrade head` has no single target and refuses to run. Read from the files alone — this check needs no database and runs before the skip an unreachable one would trigger.",
+        "Point the newer revision's down_revision at the other head, or run `uv run alembic -c alembic.ini merge heads -m describe_merge` to add a merge revision.",
+        ["alembic/versions/"],
+        "Rewrite one down_revision so the revisions form a single chain.",
+        "Stop once `alembic heads` prints exactly one revision.",
+        rerun="uv run alembic -c alembic.ini heads",
+        next_checks=["uv run alembic -c alembic.ini heads", _DEFAULT_RERUN],
+    ),
+    "migrations.broken_revision_graph": _playbook(
+        "Alembic cannot walk alembic/versions/: a down_revision names a revision that does not exist, or a revision file fails to import. Read from the files alone, without a database.",
+        "Fix the down_revision or the import error the message names; `uv run alembic -c alembic.ini history` shows the chain Alembic can see.",
+        ["alembic/versions/"],
+        "Correct one revision id so every down_revision resolves.",
+        "Stop once `alembic history` lists every revision without a warning.",
+        rerun="uv run alembic -c alembic.ini history",
+        next_checks=["uv run alembic -c alembic.ini history", _DEFAULT_RERUN],
+    ),
+    "migrations.root_mismatch": _playbook(
+        "collect_migration_issues received a root_dir outside this validator's checkout. Full validation uses this checkout's alembic.ini and settings, so running against another tree would validate the wrong revisions; no database action was taken.",
+        "Run `uv run python scripts/validate_migrations.py` from the target checkout so Alembic validates that tree's own configuration and revisions. No database action occurred.",
+        ["alembic.ini", "scripts/validate_migrations.py"],
+        "Invoke scripts/validate_migrations.py from the checkout being validated.",
+        "Stop once the validator runs from the target checkout's own root.",
+    ),
 }
 
 
@@ -649,44 +520,43 @@ def _command_to_rule_id(command_name: str) -> str:
     return "migrations.upgrade_failure"
 
 
+_REMEDIATION_HINTS: dict[str, list[str]] = {
+    "check": [
+        "SQLAlchemy metadata and Alembic revisions appear out of sync.",
+        "If you changed schema metadata, run `make autogenerate-migration MSG=describe_change` and review the generated revision.",
+    ],
+    "upgrade-head": [
+        "Failed to upgrade the local database to the latest revision.",
+        "Fix the broken migration or local database state before rerunning this validator.",
+    ],
+    "heads": [
+        "The revision files under alembic/versions/ do not form a single chain.",
+        "Run `uv run alembic -c alembic.ini heads` and `history`; no database is needed.",
+    ],
+    "current": [
+        "This database was migrated by something whose revisions this branch does not have.",
+        "Merge the branch that owns the revision named above, or give this worktree its own database with `make db-up-worktree`. Recreating the shared one destroys the schema another branch migrated.",
+    ],
+    "precheck": [
+        "Rerun this gate alone: uv run python scripts/validate_migrations.py --require-database",
+        "Playbook: uv run python scripts/doctor_ai_context.py --rule migrations.database_required",
+    ],
+    "root": [
+        "No database connection or Alembic command was executed.",
+        "Run `uv run python scripts/validate_migrations.py` from the target checkout instead.",
+    ],
+}
+
+
 # Build stable remediation guidance for a failed migration validation step.
 # Returns: Ordered remediation hints to print after the failure.
 def _remediation_messages(command_name: str) -> list[str]:
-    if command_name == "check":
-        return [
-            "SQLAlchemy metadata and Alembic revisions appear out of sync.",
-            "If you changed schema metadata, run `make autogenerate-migration MSG=describe_change` and review the generated revision.",
-        ]
-    if command_name == "upgrade-head":
-        return [
-            "Failed to upgrade the local database to the latest revision.",
-            "Fix the broken migration or local database state before rerunning this validator.",
-        ]
-    if command_name == "heads":
-        return [
-            "The revision files under alembic/versions/ do not form a single chain.",
-            "Run `uv run alembic -c alembic.ini heads` and `history`; no database is needed.",
-        ]
-    if command_name == "current":
-        return [
-            "This database was migrated by something whose revisions this branch does not have.",
-            "Merge the branch that owns the revision named above, or give this worktree its own "
-            "database with `make db-up-worktree`. Recreating the shared one destroys the schema "
-            "another branch migrated.",
-        ]
-    if command_name == "precheck":
-        return [
-            "Rerun this gate alone: uv run python scripts/validate_migrations.py --require-database",
-            "Playbook: uv run python scripts/doctor_ai_context.py --rule migrations.database_required",
-        ]
-    if command_name == "root":
-        return [
-            "No database connection or Alembic command was executed.",
-            "Run `uv run python scripts/validate_migrations.py` from the target checkout instead.",
-        ]
-    return [
-        "Inspect the failing Alembic command output and correct the migration state before retrying."
-    ]
+    return _REMEDIATION_HINTS.get(
+        command_name,
+        [
+            "Inspect the failing Alembic command output and correct the migration state before retrying."
+        ],
+    )
 
 
 # Maximum characters of captured Alembic stderr to retain on a MigrationIssue (tail-truncated).
