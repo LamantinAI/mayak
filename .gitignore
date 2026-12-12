@@ -63,9 +63,11 @@ cover/
 # Application logs (local dev)
 logs/
 
-# Left behind only if scripts/run_mutations.py is killed with SIGKILL mid-defect; its next run
-# restores the file from it.
+# Left behind only if scripts/run_mutations.py is interrupted mid-defect or hits a conflict.
 *.mutation-backup
+*.mutation-backup.meta.json
+*.mutation-check-*
+*.mutation-restore-*
 
 # Django stuff:
 *.log

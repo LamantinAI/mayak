@@ -19,13 +19,17 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,6 +46,12 @@ REPORT_DIR = ROOT_DIR / "logs" / "mutations"
 
 # Suffix of the copy a mutated file is restored from if the run dies before its `finally`.
 BACKUP_SUFFIX = ".mutation-backup"
+
+# Sidecar metadata proving ownership, expected hashes, mode, and Git state before any restore.
+META_SUFFIX = ".mutation-backup.meta.json"
+_CHECK_PREFIX = ".mutation-check-"
+_RESTORE_PREFIX = ".mutation-restore-"
+_META_VERSION = 1
 
 # Ceiling for one tier on one defect; a hang proves nothing either way, so it is inconclusive.
 TIER_TIMEOUT_SECONDS = 900
@@ -63,6 +73,10 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # `--deselect`, not `--ignore`: it drops the collected tests by node id whether a tier collects
 # from pytest.ini's testpaths, as run_all_tests.py does, or is handed the path itself.
 _WITHOUT_TEMPLATE_TESTS = "--deselect=tests/template/"
+
+
+class MutationConflictError(RuntimeError):
+    """Raised when restoring or mutating a target file could overwrite developer edits."""
 
 
 # What one tier did with one version of the code.
@@ -131,6 +145,8 @@ def run_tier(command: Sequence[str]) -> TierResult:
         )
     except subprocess.TimeoutExpired:
         return TierResult("timeout", TIER_TIMEOUT_SECONDS)
+    except OSError as exc:
+        return TierResult("inconclusive", int(time.monotonic() - started), first_error=str(exc))
     seconds = int(time.monotonic() - started)
     output = done.stdout + done.stderr
     if done.returncode == 0:
@@ -142,14 +158,259 @@ def run_tier(command: Sequence[str]) -> TierResult:
     return TierResult(state, seconds, failed, first_error, errored)
 
 
-# Put back any file a previous run left mutated because it was killed mid-defect.
-# files: Every file the catalogue mutates.
-def restore_leftover_backups(files: set[Path]) -> None:
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _is_hex64(value: object) -> bool:
+    return (
+        isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+def _is_regular_file(path: Path) -> bool:
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode)
+
+
+def _artifact_paths(target: Path) -> tuple[Path, Path]:
+    return (
+        target.with_name(target.name + BACKUP_SUFFIX),
+        target.with_name(target.name + META_SUFFIX),
+    )
+
+
+def _temp_path(target: Path, prefix: str) -> Path:
+    return target.with_name(f"{target.name}{prefix}{os.getpid()}-{uuid.uuid4().hex[:8]}")
+
+
+def _stray_temp_files(target: Path) -> list[Path]:
+    if not target.parent.is_dir():
+        return []
+    prefixes = (target.name + _CHECK_PREFIX, target.name + _RESTORE_PREFIX)
+    return sorted(p for p in target.parent.iterdir() if p.name.startswith(prefixes))
+
+
+def _write_exclusive(path: Path, data: bytes, mode: int) -> None:
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+    except Exception:
+        with contextlib.suppress(OSError):
+            path.unlink()
+        raise
+    os.chmod(path, mode)
+
+
+def _git_output(args: Sequence[str]) -> str | None:
+    done = subprocess.run(
+        ["git", *args],
+        cwd=ROOT_DIR,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip() if done.returncode == 0 and done.stdout.strip() else None
+
+
+def _git_head() -> str | None:
+    return _git_output(["rev-parse", "HEAD"])
+
+
+def _git_index_blob(relative: str) -> str | None:
+    return _git_output(["rev-parse", f":{relative}"])
+
+
+def _read_metadata(meta_path: Path, relative: str) -> tuple[dict[str, Any] | None, str | None]:
+    if not _is_regular_file(meta_path):
+        return None, "mutation metadata is missing or not a regular file"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, f"mutation metadata is unreadable ({exc})"
+    if not isinstance(meta, dict):
+        return None, "mutation metadata must be a JSON object"
+    if type(meta.get("version")) is not int or meta["version"] != _META_VERSION:
+        return None, f"unsupported mutation metadata version: {meta.get('version')!r}"
+    if meta.get("relative_path") != relative:
+        return None, "mutation metadata relative_path does not match target"
+    if not isinstance(meta.get("mutation_id"), str) or not meta["mutation_id"]:
+        return None, "mutation metadata missing mutation_id"
+    if not isinstance(meta.get("base_head"), str) or not meta["base_head"]:
+        return None, "mutation metadata missing base_head"
+    if not isinstance(meta.get("index_blob"), str) or not meta["index_blob"]:
+        return None, "mutation metadata missing index_blob"
+    if not _is_hex64(meta.get("original_sha256")) or not _is_hex64(meta.get("mutated_sha256")):
+        return None, "mutation metadata has invalid SHA-256 digests"
+    mode = meta.get("original_mode")
+    if type(mode) is not int or not (0 <= mode <= 0o7777):
+        return None, "mutation metadata has invalid original_mode"
+    return meta, None
+
+
+def _validate_recovery_state(
+    target: Path, backup: Path, meta_path: Path
+) -> tuple[dict[str, Any] | None, bytes | None, str | None]:
+    relative = target.relative_to(ROOT_DIR).as_posix()
+    if _stray_temp_files(target):
+        return None, None, f"{relative}: incomplete temporary mutation files present"
+    if not _is_regular_file(backup):
+        return None, None, f"{relative}: backup file is missing or not a regular file"
+    meta, reason = _read_metadata(meta_path, relative)
+    if meta is None:
+        return None, None, f"{relative}: {reason}"
+    try:
+        backup_bytes = backup.read_bytes()
+    except OSError as exc:
+        return None, None, f"{relative}: cannot read backup ({exc})"
+    if _sha256(backup_bytes) != meta["original_sha256"]:
+        return None, None, f"{relative}: backup bytes do not match recorded original_sha256"
+    if _git_head() != meta["base_head"]:
+        return None, None, f"{relative}: Git HEAD changed since mutation started"
+    if _git_index_blob(relative) != meta["index_blob"]:
+        return None, None, f"{relative}: Git index changed since mutation started"
+    if not _is_regular_file(target):
+        return None, None, f"{relative}: target file is missing or not a regular file"
+    return meta, backup_bytes, None
+
+
+def _cleanup_artifacts(backup: Path, meta_path: Path) -> None:
+    meta_path.unlink()
+    backup.unlink()
+
+
+# Atomically verify ownership of target and restore original bytes without overwriting concurrent edits.
+def _safe_restore_target(
+    target: Path, backup: Path, meta_path: Path, *, announce: bool = False
+) -> str | None:
+    relative = target.relative_to(ROOT_DIR).as_posix()
+    meta, backup_bytes, error = _validate_recovery_state(target, backup, meta_path)
+    if error is not None or meta is None or backup_bytes is None:
+        return error or f"{relative}: invalid recovery state"
+
+    staged = _temp_path(target, _CHECK_PREFIX)
+    try:
+        os.rename(target, staged)
+    except OSError as exc:
+        return f"{relative}: unable to isolate current target for check ({exc})"
+
+    try:
+        staged_bytes = staged.read_bytes()
+    except OSError as exc:
+        return f"{relative}: unable to read isolated target {staged.name} ({exc})"
+    staged_sha = _sha256(staged_bytes)
+    original_mode: int = meta["original_mode"]
+
+    if staged_sha == meta["original_sha256"]:
+        try:
+            os.link(staged, target)
+        except FileExistsError:
+            staged.unlink()
+            return (
+                f"{relative}: concurrent write appeared during cleanup; "
+                "kept current file, backup, and metadata"
+            )
+        staged.unlink()
+        if stat.S_IMODE(target.lstat().st_mode) != original_mode:
+            os.chmod(target, original_mode)
+        if _sha256(target.read_bytes()) != meta["original_sha256"]:
+            return f"{relative}: post-check hash mismatch; kept backup and metadata"
+        _cleanup_artifacts(backup, meta_path)
+        return None
+
+    if staged_sha == meta["mutated_sha256"]:
+        restored_tmp = _temp_path(target, _RESTORE_PREFIX)
+        try:
+            _write_exclusive(restored_tmp, backup_bytes, original_mode)
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                os.link(staged, target)
+                staged.unlink()
+            return f"{relative}: failed to prepare restored file ({exc})"
+        try:
+            os.link(restored_tmp, target)
+        except FileExistsError:
+            restored_tmp.unlink()
+            staged.unlink()
+            return (
+                f"{relative}: concurrent write appeared during restore; "
+                "kept current file, backup, and metadata"
+            )
+        restored_tmp.unlink()
+        staged.unlink()
+        if (
+            not _is_regular_file(target)
+            or _sha256(target.read_bytes()) != meta["original_sha256"]
+            or stat.S_IMODE(target.lstat().st_mode) != original_mode
+        ):
+            return f"{relative}: restored file verification failed; kept backup and metadata"
+        _cleanup_artifacts(backup, meta_path)
+        if announce:
+            print(f"restored {relative} from a previous interrupted run")
+        return None
+
+    # Target carries developer edits: return staged copy to target without losing either version.
+    try:
+        os.link(staged, target)
+    except FileExistsError:
+        return (
+            f"{relative}: target modified and another concurrent write appeared; "
+            f"kept current file, {staged.name}, backup, and metadata"
+        )
+    staged.unlink()
+    return f"{relative}: current file was modified; kept current file, backup, and metadata"
+
+
+# Verify and safely recover any leftover mutation artifacts for the selected files.
+# Returns: Conflicts found (empty when every selected file is clean or safely recovered).
+def restore_leftover_backups(files: set[Path]) -> list[str]:
+    conflicts: list[str] = []
+    recoverable: list[tuple[Path, Path, Path]] = []
     for target in sorted(files):
-        backup = target.with_name(target.name + BACKUP_SUFFIX)
-        if backup.exists():
-            backup.replace(target)
-            print(f"restored {target.relative_to(ROOT_DIR)} from a previous interrupted run")
+        relative = target.relative_to(ROOT_DIR).as_posix()
+        backup, meta_path = _artifact_paths(target)
+        has_backup = backup.exists() or backup.is_symlink()
+        has_meta = meta_path.exists() or meta_path.is_symlink()
+        has_stray = bool(_stray_temp_files(target))
+        if not has_backup and not has_meta and not has_stray:
+            continue
+        if has_stray:
+            conflicts.append(f"{relative}: leftover temporary mutation files present")
+            continue
+        if has_backup and not has_meta:
+            conflicts.append(
+                f"{relative}: legacy or unowned {BACKUP_SUFFIX} without metadata; "
+                "refusing to overwrite current file"
+            )
+            continue
+        if has_meta and not has_backup:
+            conflicts.append(f"{relative}: mutation metadata present without {BACKUP_SUFFIX}")
+            continue
+        meta, _, error = _validate_recovery_state(target, backup, meta_path)
+        if error is not None or meta is None:
+            conflicts.append(error or f"{relative}: invalid recovery state")
+            continue
+        current_sha = _sha256(target.read_bytes())
+        if current_sha not in {meta["original_sha256"], meta["mutated_sha256"]}:
+            conflicts.append(
+                f"{relative}: current file was modified; kept current file, backup, and metadata"
+            )
+            continue
+        recoverable.append((target, backup, meta_path))
+
+    # Do not modify any file when another selected file is already in conflict.
+    if conflicts:
+        return conflicts
+
+    for target, backup, meta_path in recoverable:
+        conflict = _safe_restore_target(target, backup, meta_path, announce=True)
+        if conflict is not None:
+            conflicts.append(conflict)
+    return conflicts
 
 
 # Refuse to measure when any target file has local edits or any anchor no longer matches once.
@@ -157,14 +418,39 @@ def restore_leftover_backups(files: set[Path]) -> None:
 # Returns: Problems found; empty when the run may start.
 def check_catalogue(mutations: list[dict[str, Any]]) -> list[str]:
     problems: list[str] = []
+    if _git_head() is None:
+        return ["Git HEAD cannot be resolved; commit your work before measuring"]
     for relative in sorted({entry["file"] for entry in mutations}):
-        dirty = subprocess.run(
+        target = ROOT_DIR / relative
+        if not _is_regular_file(target):
+            problems.append(f"{relative} is missing or not a regular file")
+            continue
+        backup, meta_path = _artifact_paths(target)
+        if backup.exists() or backup.is_symlink() or meta_path.exists() or meta_path.is_symlink():
+            problems.append(f"{relative} has leftover mutation backup or metadata")
+            continue
+        if _stray_temp_files(target):
+            problems.append(f"{relative} has leftover temporary mutation files")
+            continue
+        if _git_index_blob(relative) is None:
+            problems.append(f"{relative} is not tracked in the Git index")
+            continue
+        dirty_wt = subprocess.run(
             ["git", "diff", "--quiet", "HEAD", "--", relative], cwd=ROOT_DIR
         ).returncode
-        if dirty:
-            problems.append(f"{relative} differs from HEAD; commit or revert it before measuring")
+        dirty_index = subprocess.run(
+            ["git", "diff", "--cached", "--quiet", "HEAD", "--", relative], cwd=ROOT_DIR
+        ).returncode
+        dirty_wt_index = subprocess.run(
+            ["git", "diff", "--quiet", "--", relative], cwd=ROOT_DIR
+        ).returncode
+        if dirty_wt or dirty_index or dirty_wt_index:
+            problems.append(f"{relative} differs from HEAD or has staged changes; commit or revert")
     for entry in mutations:
-        text = (ROOT_DIR / entry["file"]).read_text(encoding="utf-8")
+        target = ROOT_DIR / entry["file"]
+        if not _is_regular_file(target):
+            continue
+        text = target.read_bytes().decode("utf-8")
         count = text.count(entry["find"])
         if count != 1:
             problems.append(f"{entry['id']}: anchor found {count} times in {entry['file']}")
@@ -173,21 +459,133 @@ def check_catalogue(mutations: list[dict[str, Any]]) -> list[str]:
     return problems
 
 
-# Apply one defect, run every tier against it, and restore the file whatever happens.
+def _create_backup_and_meta(
+    target: Path,
+    relative: str,
+    mutation_id: str,
+    original_bytes: bytes,
+    mutated_bytes: bytes,
+    original_mode: int,
+    base_head: str,
+    index_blob: str,
+) -> tuple[Path, Path]:
+    backup, meta_path = _artifact_paths(target)
+    if _stray_temp_files(target):
+        raise MutationConflictError(f"{relative}: leftover temporary mutation files present")
+    try:
+        _write_exclusive(backup, original_bytes, original_mode)
+    except FileExistsError as exc:
+        raise MutationConflictError(
+            f"{relative}: refusing to overwrite existing {BACKUP_SUFFIX}"
+        ) from exc
+    meta = {
+        "version": _META_VERSION,
+        "relative_path": relative,
+        "mutation_id": mutation_id,
+        "base_head": base_head,
+        "index_blob": index_blob,
+        "original_sha256": _sha256(original_bytes),
+        "mutated_sha256": _sha256(mutated_bytes),
+        "original_mode": original_mode,
+    }
+    meta_bytes = (json.dumps(meta, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    try:
+        _write_exclusive(meta_path, meta_bytes, 0o600)
+    except FileExistsError as exc:
+        raise MutationConflictError(
+            f"{relative}: refusing to overwrite existing {META_SUFFIX}"
+        ) from exc
+    return backup, meta_path
+
+
+def _apply_mutation(
+    target: Path,
+    relative: str,
+    original_sha: str,
+    mutated_bytes: bytes,
+    original_mode: int,
+    backup: Path,
+    meta_path: Path,
+) -> None:
+    staged = _temp_path(target, _CHECK_PREFIX)
+    try:
+        os.rename(target, staged)
+    except OSError as exc:
+        raise MutationConflictError(
+            f"{relative}: target unavailable before applying mutation ({exc})"
+        ) from exc
+    if _sha256(staged.read_bytes()) != original_sha:
+        try:
+            os.link(staged, target)
+            staged.unlink()
+        except FileExistsError:
+            pass
+        raise MutationConflictError(
+            f"{relative}: target changed before applying mutation; kept current file and backup"
+        )
+    mutated_tmp = _temp_path(target, _RESTORE_PREFIX)
+    try:
+        _write_exclusive(mutated_tmp, mutated_bytes, original_mode)
+        os.link(mutated_tmp, target)
+    except FileExistsError as exc:
+        with contextlib.suppress(OSError):
+            mutated_tmp.unlink()
+        staged.unlink()
+        raise MutationConflictError(
+            f"{relative}: concurrent write appeared while applying mutation; kept both versions"
+        ) from exc
+    mutated_tmp.unlink()
+    staged.unlink()
+
+
+# Apply one defect, run every tier against it, and restore the file safely whatever happens.
 # entry: Catalogue entry with file, find and replace.
 # tiers: Tier name to command.
 # Returns: Result per tier.
 def measure_one(entry: dict[str, Any], tiers: dict[str, list[str]]) -> dict[str, TierResult]:
-    target = ROOT_DIR / entry["file"]
-    original = target.read_text(encoding="utf-8")
-    backup = target.with_name(target.name + BACKUP_SUFFIX)
-    backup.write_text(original, encoding="utf-8")
+    relative: str = entry["file"]
+    target = ROOT_DIR / relative
+    if not _is_regular_file(target):
+        raise MutationConflictError(f"{relative}: target file is missing or not a regular file")
+    original_mode = stat.S_IMODE(target.lstat().st_mode)
+    original_bytes = target.read_bytes()
+    base_head = _git_head()
+    index_blob = _git_index_blob(relative)
+    if base_head is None or index_blob is None:
+        raise MutationConflictError(f"{relative}: Git HEAD or index entry unavailable")
+    original_text = original_bytes.decode("utf-8")
+    if original_text.count(entry["find"]) != 1:
+        raise MutationConflictError(f"{relative}: anchor no longer matches uniquely")
+    mutated_bytes = original_text.replace(entry["find"], entry["replace"], 1).encode("utf-8")
+
+    backup, meta_path = _create_backup_and_meta(
+        target,
+        relative,
+        entry["id"],
+        original_bytes,
+        mutated_bytes,
+        original_mode,
+        base_head,
+        index_blob,
+    )
     try:
-        target.write_text(original.replace(entry["find"], entry["replace"], 1), encoding="utf-8")
+        _apply_mutation(
+            target,
+            relative,
+            _sha256(original_bytes),
+            mutated_bytes,
+            original_mode,
+            backup,
+            meta_path,
+        )
         return {name: run_tier(command) for name, command in tiers.items()}
     finally:
-        target.write_text(original, encoding="utf-8")
-        backup.unlink()
+        active_exc = sys.exc_info()[0]
+        conflict = _safe_restore_target(target, backup, meta_path)
+        if conflict is not None:
+            if active_exc is None:
+                raise MutationConflictError(conflict)
+            print(f"recovery conflict: {conflict}")
 
 
 # Name the cheapest tier that caught the defect.
@@ -267,7 +665,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"unknown defect ids: {', '.join(sorted(unknown))}")
         return 2
 
-    restore_leftover_backups({ROOT_DIR / entry["file"] for entry in selected})
+    recovery_conflicts = restore_leftover_backups({ROOT_DIR / entry["file"] for entry in selected})
+    if recovery_conflicts:
+        print("not measuring:\n  " + "\n  ".join(recovery_conflicts))
+        return 2
     problems = check_catalogue(selected)
     if problems:
         print("not measuring:\n  " + "\n  ".join(problems))
@@ -283,26 +684,35 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     baseline: dict[str, Any] = catalogue.get("baseline", {}).get("results", {})
     observed: dict[str, dict[str, Any]] = {}
-    for entry in selected:
-        results = measure_one(entry, tiers)
-        outcome = verdict(results)
-        observed[entry["id"]] = {
-            "verdict": outcome,
-            "tiers": {
-                name: {
-                    "state": result.state,
-                    "seconds": result.seconds,
-                    "failed": result.failed,
-                    "errored": result.errored,
-                    "first_error": result.first_error,
-                }
-                for name, result in results.items()
-            },
-        }
-        before = baseline.get(entry["id"], {}).get("verdict", "-")
-        change = "" if before in ("-", outcome) else f"   (baseline: {before})"
-        names = [_short(test) for result in results.values() for test in result.failed]
-        print(f"{entry['id']:38s} {outcome:15s} {', '.join(dict.fromkeys(names))[:110]}{change}")
+    try:
+        for entry in selected:
+            results = measure_one(entry, tiers)
+            outcome = verdict(results)
+            observed[entry["id"]] = {
+                "verdict": outcome,
+                "tiers": {
+                    name: {
+                        "state": result.state,
+                        "seconds": result.seconds,
+                        "failed": result.failed,
+                        "errored": result.errored,
+                        "first_error": result.first_error,
+                    }
+                    for name, result in results.items()
+                },
+            }
+            before = baseline.get(entry["id"], {}).get("verdict", "-")
+            change = "" if before in ("-", outcome) else f"   (baseline: {before})"
+            names = [_short(test) for result in results.values() for test in result.failed]
+            print(
+                f"{entry['id']:38s} {outcome:15s} {', '.join(dict.fromkeys(names))[:110]}{change}"
+            )
+    except MutationConflictError as exc:
+        print(f"mutation conflict: {exc}")
+        return 2
+    except KeyboardInterrupt:
+        print("interrupted during mutation run")
+        return 2
 
     # The clean code once more after the last restore — proof that the run left
     # the tree as it found it and that no tier went red for a reason of its own midway.
