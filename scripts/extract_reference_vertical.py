@@ -85,10 +85,10 @@ HISTORICAL_ADRS = frozenset({"docs/adr/ADR-010-what-the-gates-do-not-see.md"})
 # is not in it, or one in it whose bytes differ, stops the extraction. Regenerate with
 # --print-manifest after editing any of them; tests/template fails while it is stale.
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
-    "docs/mutations/reference_task.json": "87fde1370e37eb60dc0e076341aded2d383ce21421191d80d5f4b265bada23f8",
-    "scripts/check_product_from_template.py": "35cfa1f27f2649be0eebedfcc4689032f5ae558b6a3473f919a31211deab86b4",
-    "scripts/extract_reference_vertical.py": "0a776318cf0e479f29cb78474cbda75b66463f277e85eb9b6b4221641f1c48ad",
-    "scripts/run_mutations.py": "cacd5f21c8cc861920569661ce6713d86c290bf111205d032b7ef9c00dcc8b63",
+    "docs/mutations/reference_task.json": "e6ebcde79cf74077da1bd17b716f4c3b3711ef37a087af4c8725c80485ddcffc",
+    "scripts/check_product_from_template.py": "6922ec3fda5aae0fa18b9693258656b309c9754a6e8849f57d5f1311619b3baa",
+    "scripts/extract_reference_vertical.py": "36c46ce3435ebd2bb765bd27e0a88807cb78c021f5b47686b7c0430071027cf3",
+    "scripts/run_mutations.py": "00a1ed1bbf200f4622e084ba062a9676502bcffab8eed366ce9d01608ef9b7e0",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
     "tests/template/test_doctor_ai_context.py": "0b5888edd08358fa77147667a6f5f2ebc93942e805ef2f25a8122d7d7c467a4d",
@@ -99,7 +99,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_previous_release_recipe.py": "cce70b6a7f6618a5e3f2a1005cbf462d74e373bf8e667a53d72ce0dabc3471ef",
     "tests/template/test_product_line_count.py": "81c2fe58d852aa1fd3187c8ba13d4d864ba16d5493b80f1173967e3557ef69b0",
     "tests/template/test_run_all_tests.py": "d6de51619ee8f7e9b259392f702ef2b8eabddcd5078ee76f7c94b1dbfac34254",
-    "tests/template/test_run_mutations.py": "d0d7e13a5abfb460f5c110d03fea2df07ee87e621a667d69c1dcbc65f0fad646",
+    "tests/template/test_run_mutations.py": "a242198a3e6a4c2a1fee55407d369bd007c25b59264ec6a2ef9179b33bf8e7c8",
     "tests/template/test_serve_target.py": "1fd192103c84b755ebf7dd18ba4718a4c96cb29e8cc8d93ad37ce1fb8fb28cb1",
     "tests/template/test_skill_texts_match_reality.py": "f75fb440e831728d0ca263d4356ec3e2553f5793667143361d39101f874aa1cd",
     "tests/template/test_subprocess_coverage.py": "6af9488f2017a7051bd1934d809c68dccd62436744959207cc5c2db210653b42",
