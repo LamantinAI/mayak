@@ -279,6 +279,60 @@ class TestRetryPolicy:
         assert waiting._bound_llm.ainvoke.await_count == 1
         assert waiting._logger.log_llm_call.call_count == 1
 
+    @pytest.mark.unit
+    @pytest.mark.parametrize("broken_method", ["log_error", "log_llm_call", "both"])
+    @pytest.mark.parametrize("kind", ["ok", "retry", "auth", "parse"])
+    async def test_broken_telemetry_preserves_outcome(
+        self, test_settings: FixtureSettings, broken_method: str, kind: str
+    ) -> None:
+        good = AIMessage(content="ok")
+        auth = _status_error(OpenAIAuthenticationError, 401)
+        parse_err = KeyError("choices")
+        side_effect = {
+            "ok": [good],
+            "retry": [_timeout_error(), good],
+            "auth": [auth],
+            "parse": [parse_err],
+        }[kind]
+        instance = _build_instance(test_settings, side_effect=side_effect)
+        if broken_method in {"log_error", "both"}:
+            instance._logger.log_error.side_effect = RuntimeError("error sink failed")
+        if broken_method in {"log_llm_call", "both"}:
+            instance._logger.log_llm_call.side_effect = RuntimeError("llm sink failed")
+
+        if kind in {"ok", "retry"}:
+            result = await instance._call_llm_with_retry(_HI)
+            assert result is good
+        elif kind == "auth":
+            with pytest.raises(UpstreamAuthenticationError) as auth_raised:
+                await instance._call_llm_with_retry(_HI)
+            assert auth_raised.value.__cause__ is auth
+        else:
+            with pytest.raises(ExternalServiceError) as parse_raised:
+                await instance._call_llm_with_retry(_HI)
+            assert parse_raised.value.__cause__ is parse_err
+        assert instance._bound_llm.ainvoke.await_count == (2 if kind == "retry" else 1)
+
+    @pytest.mark.unit
+    async def test_task_cancel_survives_log_llm_call_failure(
+        self, test_settings: FixtureSettings
+    ) -> None:
+        started = asyncio.Event()
+
+        async def hold(_messages: list[BaseMessage]) -> BaseMessage:
+            started.set()
+            await asyncio.Event().wait()
+            return AIMessage(content="unreachable")
+
+        instance = _build_instance(test_settings, side_effect=hold)
+        instance._logger.log_llm_call.side_effect = RuntimeError("sink unavailable")
+        task = asyncio.create_task(instance._call_llm_with_retry(_HI))
+        await asyncio.wait_for(started.wait(), timeout=3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert task.cancelled()
+
 
 # Mirrors the SDK's own 120s cap and its three header shapes (ms, seconds, HTTP-date).
 # no_backoff (fixture) patches wait_exponential to wait_none(), so a fallback reads as 0.
