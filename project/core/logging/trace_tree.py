@@ -214,11 +214,7 @@ def _match_summary_root(
             return None
         # Reject only a proven conflict where span_id belongs to another span tree; an unknown
         # child span_id (e.g. a filtered DEBUG span) does not contradict a recognized root.
-        if (
-            isinstance(raw_span_id, str)
-            and raw_span_id in parent_of
-            and resolved_span_root != raw_root_id
-        ):
+        if resolved_span_root is not None and resolved_span_root != raw_root_id:
             return None
         return root_by_id[raw_root_id]
     if has_span_id:
@@ -361,14 +357,17 @@ def _build_trace_forest(
         leaf_by_span[leaf.span_id].append(leaf)
 
     roots: list[SpanNode] = []
+    visible = set(spans)
     for node in spans.values():
         if node.span_id in leaf_by_span:
             node.children.extend(leaf_by_span[node.span_id])
-        # A missing parent can be an external parent span outside this trace. Treat it as a root.
-        if node.parent_span_id is None or node.parent_span_id not in spans:
+        # A filtered or unfinished intermediate span can still establish ancestry.
+        parent = parent_of.get(node.span_id)
+        ancestor = _resolve_root_id(parent, parent_of, visible) if parent else None
+        if ancestor is None or ancestor == node.span_id:
             roots.append(node)
         else:
-            spans[node.parent_span_id].children.append(node)
+            spans[ancestor].children.append(node)
 
     # Order HTTP/root spans by first appearance (span.start order) regardless of completion order.
     roots.sort(key=lambda n: n.order)

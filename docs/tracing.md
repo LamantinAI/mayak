@@ -13,7 +13,10 @@ keyboard: `make format-trace ARGS="<logfile>"` (a local file) or `make logs` (a 
   each root `http_request` renders in start order with its own method, path, children, and
   `request.summary` matched consistently by `root_span_id` and its span ancestry; an unfinished
   start renders `INCOMPLETE` (including alongside `✗` when inner errors occurred), and conflicting,
-  duplicate, or unknown-root summaries and orphan events appear under `[Unbound events]`. Trace
+  duplicate, or unknown-root summaries and orphan events appear under `[Unbound events]`.
+  A missing intermediate finish preserves the ancestry recorded by its start. When the HTTP
+  summary is missing, a recorded 5xx still marks the request as failed with the source
+  `(span.finish)`. The reader never fabricates a summary. Trace
   summaries are prepended to the log file on application shutdown when deep trace is enabled.
 - `make logs` renders the running container's semantic log as a trace tree; `make logs-raw` dumps
   the raw NDJSON under `logs/`, for grepping instead of reading. Both pass `-p $(WORKTREE_PROJECT)`,

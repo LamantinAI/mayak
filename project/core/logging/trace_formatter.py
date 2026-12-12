@@ -152,6 +152,13 @@ def _format_summary_lines(summary: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _server_error(name: str, output: Any) -> int | None:
+    code = (
+        output.get("status_code") if name == "http_request" and isinstance(output, dict) else None
+    )
+    return code if isinstance(code, int) and 500 <= code < 600 else None
+
+
 def _render_root_block(root: SpanNode, cancelled_status: str) -> list[str]:
     summary_data = (
         root.summary.get("data", {})
@@ -159,6 +166,7 @@ def _render_root_block(root: SpanNode, cancelled_status: str) -> list[str]:
         else {}
     )
     summary_status = _summary_status(summary_data) if root.summary else None
+    failure_code = _server_error(root.name, root.output) if root.summary is None else None
     root_failed = _subtree_has_failure(root) or (
         summary_status is not None and summary_status not in _ROUTINE_STATUSES | {cancelled_status}
     )
@@ -169,6 +177,8 @@ def _render_root_block(root: SpanNode, cancelled_status: str) -> list[str]:
     dur = f"({root.duration_ms}ms)" if root.duration_ms is not None else ""
     if root.error:
         mark = _error_suffix(root)
+    elif failure_code is not None:
+        mark = f" ✗ HTTP {failure_code} (span.finish)"
     elif root_failed:
         mark = " ✗ INCOMPLETE" if incomplete else " ✗"
     elif root_cancelled:
@@ -283,6 +293,12 @@ def trace_inventory(lines: Iterable[str]) -> tuple[list[str], set[str], set[str]
                 if not error_data.get("client_rejection"):
                     cancelled.add(tid)
             else:
+                failed.add(tid)
+        elif eid == "span.finish":
+            data = ev.get("data")
+            if isinstance(data, dict) and _server_error(
+                ev.get("span_name", ""), data.get("output")
+            ):
                 failed.add(tid)
         elif eid.startswith(("critical.", "error.")):
             failed.add(tid)

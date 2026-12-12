@@ -506,3 +506,34 @@ def test_summary_ancestry_rotated_root_and_incomplete_with_error() -> None:
     ]
     rendered = format_all_traces_for_llm(incomplete_logs)
     assert "INCOMPLETE" in rendered and "upstream reset" in rendered and "✓" not in rendered
+
+
+@pytest.mark.unit
+def test_missing_middle_finish_preserves_http_ancestry() -> None:
+    rows = _req("t", "a", "GET", "/a", 503, "server_error")
+    events = [
+        _line(
+            trace_id="t", event_id="span.start", span_name="db.one", span_id="p", parent_span_id="a"
+        ),
+        _line(
+            trace_id="t",
+            event_id="span.finish",
+            span_name="db.two",
+            span_id="c",
+            parent_span_id="p",
+        ),
+    ]
+    rows[-1] = _line(**json.loads(rows[-1]), span_id="c")
+    rendered = format_all_traces_for_llm(rows[:1] + events + rows[1:] + _req("t", "b", "GET", "/b"))
+    first, second = rendered.split("GET /b")
+    assert "SERVER_ERROR 503" in first and "db.two" in first and "OK 200" in second
+    assert "[Unbound events]" not in rendered
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("code", [503, 404, 200])
+def test_http_finish_without_summary(code: int) -> None:
+    rows = _req("t", "a", "GET", "/a", code)[:-1]
+    rendered = format_all_traces_for_llm(rows)
+    assert ("✗ HTTP 503 (span.finish)" in rendered) == (code == 503)
+    assert trace_inventory(rows)[1] == ({"t"} if code == 503 else set())
