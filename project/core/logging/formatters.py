@@ -8,7 +8,7 @@ import traceback
 from datetime import datetime, timezone
 from typing import Any
 
-import orjson
+import meteorjson
 
 from project.core.logging.context import get_trace_id
 from project.core.logging.redaction import redact_secrets, redact_traceback
@@ -115,5 +115,5 @@ class NDJSONFormatter(logging.Formatter):
             raw_tb = "".join(traceback.format_exception(*record.exc_info))
             entry["exc_traceback"] = redact_traceback(raw_tb)
 
-        # Serialize to single-line JSON via orjson.
-        return orjson.dumps(entry, option=orjson.OPT_NON_STR_KEYS).decode("utf-8")
+        # Serialize to single-line JSON via meteorjson.
+        return meteorjson.dumps(entry, option=meteorjson.OPT_NON_STR_KEYS).decode("utf-8")

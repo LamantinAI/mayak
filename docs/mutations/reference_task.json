@@ -1,6 +1,6 @@
 {
  "subject": "reference_task",
- "about": "Defects planted one at a time in the reference vertical to measure what its tests catch. Each entry is an exact text replacement: `breaks` says what a caller would see, `expect` names the tests written to notice, `mechanism` says how the recorded baseline caught it (direct, indirect, only through an SQL-text pin, only in e2e, or equivalent — nothing observable changes). `baseline` is written by `uv run python scripts/run_mutations.py --record`; compare a later run against it before and after changing the tests. The catalogue belongs to the reference vertical and goes when the vertical goes.",
+ "about": "Defects planted one at a time in the reference vertical inside an isolated temporary clone to measure what its tests catch. Each entry is an exact text replacement: `breaks` says what a caller would see, `expect` names the tests written to notice, `mechanism` says how the recorded baseline caught it (direct, indirect, only through an SQL-text pin, only in e2e, or equivalent — nothing observable changes). `uv run python scripts/run_mutations.py --record` writes a complete candidate baseline catalogue to `logs/mutations/*.candidate.json` without modifying this file; compare the candidate against this catalogue and adopt it explicitly. The catalogue belongs to the reference vertical and goes when the vertical goes.",
  "tiers": {
   "fast": [
    "make",

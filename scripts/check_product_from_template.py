@@ -31,7 +31,9 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 # 22 000 non-empty stood for about 17 945. The new ceiling keeps about 3 % over that base, less
 # than the owner's 2026-09-28 margin; the measurement is in docs/releases/1.3.0.md. It is a brake
 # on the diff, not a goal: bench3 found no link between this count and what an agent pays.
-DEFAULT_LINE_LIMIT = 18_500
+# Raised to 18 800 in 1.3.7 to keep product-facing regressions for B03, A04, and
+# B04 without compressing code or dropping coverage.
+DEFAULT_LINE_LIMIT = 18_800
 
 PROBE_NAME = "Harbor Probe"
 PROBE_DOMAIN = "Berth bookings for a small marina — a throwaway project made to check the template."

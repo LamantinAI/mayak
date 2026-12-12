@@ -232,6 +232,7 @@ class TestFailureRuleRegression:
             "migrations.head_drift",
             "migrations.multiple_heads",
             "migrations.broken_revision_graph",
+            "migrations.root_mismatch",
             "project_context.invalid_json",
             "script_paths.broken_reference",
             "skills_frontmatter.missing_frontmatter",
@@ -274,7 +275,7 @@ class TestWave6ValidatorsSatisfyContract:
         )
         runtime = tmp_path / "project" / "core"
         runtime.mkdir(parents=True)
-        (runtime / "module.py").write_text("import orjson\n", encoding="utf-8")
+        (runtime / "module.py").write_text("import meteorjson\n", encoding="utf-8")
 
         issues = collect_dependency_issues(tmp_path)
 

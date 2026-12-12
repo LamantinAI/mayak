@@ -2,6 +2,7 @@
 # SUMMARY: Live-provider mixin for LLMService covering client initialization and retryable provider calls.
 
 from __future__ import annotations
+import asyncio
 import email.utils
 import json
 import time
@@ -59,6 +60,29 @@ def _retry_after_seconds(headers: Any) -> float | None:
         parsed = email.utils.parsedate_tz(headers.get("retry-after"))
         return None if parsed is None else email.utils.mktime_tz(parsed) - time.time()
     return None
+
+
+def _extract_response_telemetry(response: BaseMessage, completion_text: str) -> dict[str, Any]:
+    usage = getattr(response, "usage_metadata", None)
+    if isinstance(usage, dict):
+        input_tokens = usage.get("input_tokens")
+        output_tokens = usage.get("output_tokens")
+        total_tokens = usage.get("total_tokens")
+    elif usage:
+        input_tokens = getattr(usage, "input_tokens", None)
+        output_tokens = getattr(usage, "output_tokens", None)
+        total_tokens = getattr(usage, "total_tokens", None)
+    else:
+        input_tokens = output_tokens = total_tokens = None
+    meta = getattr(response, "response_metadata", None)
+    finish_reason = meta.get("finish_reason") if isinstance(meta, dict) else None
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+        "response_chars": len(completion_text),
+        "finish_reason": finish_reason,
+    }
 
 
 def _wait_after_retry_header(retry_state: RetryCallState) -> float:
@@ -171,26 +195,38 @@ class LLMServiceLiveMixin:
             raise ExternalServiceError("LLM provider is not initialized")
 
         effective_retries = self._settings.agent.max_llm_call_retries
+        model = self._settings.llm.model
+        full_trace = self._settings.observability.full_trace_enabled
+        # Structural-only meta (no content): prompt sizes are identical across retry attempts.
+        system_prompt_chars = 0
+        prompt_chars_total = 0
+        with suppress(Exception):
+            system_prompt_chars = sum(
+                len(str(m.content)) for m in messages if isinstance(m, SystemMessage)
+            )
+            prompt_chars_total = sum(
+                len(str(m.content)) for m in messages if not isinstance(m, SystemMessage)
+            )
+        retryable_errors = (
+            RateLimitError,
+            APITimeoutError,
+            APIConnectionError,
+            InternalServerError,
+        )
 
         # Tenacity is the only retry loop; nested retries multiply the attempt budget.
         try:
             async for attempt in AsyncRetrying(
                 stop=stop_after_attempt(effective_retries),
                 wait=_wait_after_retry_header,
-                retry=retry_if_exception_type(
-                    (
-                        RateLimitError,
-                        APITimeoutError,
-                        APIConnectionError,
-                        InternalServerError,
-                    )
-                ),
+                retry=retry_if_exception_type(retryable_errors),
                 reraise=True,
             ):
                 with attempt:
                     start_ns = time.perf_counter_ns()
-                    model = self._settings.llm.model
-
+                    call_kwargs: dict[str, Any] = {}
+                    completion_text: str | None = None
+                    call_success = False
                     try:
                         try:
                             response = cast(BaseMessage, await runnable.ainvoke(messages))
@@ -209,124 +245,60 @@ class LLMServiceLiveMixin:
                             # this call, so one raised here is the reply's. Not retried: the policy
                             # covers transport and rate-limit failures, not a broken reply. Not
                             # bare ValueError, which would also take in a bug of this service.
+                            call_kwargs["error"] = "invalid_provider_reply"
                             raise ExternalServiceError(
                                 "LLM provider returned an invalid reply"
                             ) from error
-                        duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
-                        input_tokens = None
-                        output_tokens = None
-                        total_tokens = None
-                        usage = getattr(response, "usage_metadata", None)
-                        if usage:
-                            if isinstance(usage, dict):
-                                input_tokens = usage.get("input_tokens")
-                                output_tokens = usage.get("output_tokens")
-                                total_tokens = usage.get("total_tokens")
-                            else:
-                                input_tokens = getattr(usage, "input_tokens", None)
-                                output_tokens = getattr(usage, "output_tokens", None)
-                                total_tokens = getattr(usage, "total_tokens", None)
-
-                        # Structural-only meta (no content): prompt/response sizes.
-                        system_prompt_chars = sum(
-                            len(str(m.content)) for m in messages if isinstance(m, SystemMessage)
-                        )
-                        prompt_chars_total = sum(
-                            len(str(m.content))
-                            for m in messages
-                            if not isinstance(m, SystemMessage)
-                        )
-                        response_content = getattr(response, "content", "")
-                        response_chars = len(str(response_content))
-
-                        # Preserve finish_reason: a truncated answer otherwise looks successful.
-                        response_metadata = getattr(response, "response_metadata", None)
-                        finish_reason = (
-                            response_metadata.get("finish_reason")
-                            if isinstance(response_metadata, dict)
-                            else None
-                        )
-
-                        full_trace = self._settings.observability.full_trace_enabled
-                        extras = _build_full_trace_extras(
-                            full_trace, messages, str(response_content)
-                        )
-                        self._logger.log_llm_call(
-                            model,
-                            duration_ms=duration_ms,
-                            input_tokens=input_tokens,
-                            output_tokens=output_tokens,
-                            total_tokens=total_tokens,
-                            success=True,
-                            prompt_chars_total=prompt_chars_total,
-                            system_prompt_chars=system_prompt_chars,
-                            messages_count=len(messages),
-                            response_chars=response_chars,
-                            finish_reason=finish_reason,
-                            **extras,
-                        )
+                        call_success = True
+                        with suppress(Exception):
+                            completion_text = str(getattr(response, "content", ""))
+                            call_kwargs = _extract_response_telemetry(response, completion_text)
                         return response
-                    except (
-                        RateLimitError,
-                        APITimeoutError,
-                        APIConnectionError,
-                        InternalServerError,
-                    ) as error:
-                        duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
-                        system_prompt_chars = sum(
-                            len(str(m.content)) for m in messages if isinstance(m, SystemMessage)
-                        )
-                        prompt_chars_total = sum(
-                            len(str(m.content))
-                            for m in messages
-                            if not isinstance(m, SystemMessage)
-                        )
-                        full_trace = self._settings.observability.full_trace_enabled
-                        extras = _build_full_trace_extras(full_trace, messages, None)
-                        self._logger.log_llm_call(
-                            model,
-                            duration_ms=duration_ms,
-                            success=False,
-                            error=str(error),
-                            prompt_chars_total=prompt_chars_total,
-                            system_prompt_chars=system_prompt_chars,
-                            messages_count=len(messages),
-                            **extras,
-                        )
-                        self._logger.log_error(
-                            error_type="llm_call_retryable_error",
-                            message="LLM call failed, retrying",
-                            exception=error,
-                        )
+                    except retryable_errors as error:
+                        with suppress(Exception):
+                            call_kwargs["error"] = str(error)
+                        with suppress(Exception):
+                            self._logger.log_error(
+                                error_type="llm_call_retryable_error",
+                                message="LLM call failed, retrying",
+                                exception=error,
+                            )
                         raise
                     except OpenAIError as error:
-                        duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
-                        system_prompt_chars = sum(
-                            len(str(m.content)) for m in messages if isinstance(m, SystemMessage)
-                        )
-                        prompt_chars_total = sum(
-                            len(str(m.content))
-                            for m in messages
-                            if not isinstance(m, SystemMessage)
-                        )
-                        full_trace = self._settings.observability.full_trace_enabled
-                        extras = _build_full_trace_extras(full_trace, messages, None)
-                        self._logger.log_llm_call(
-                            model,
-                            duration_ms=duration_ms,
-                            success=False,
-                            error=str(error),
-                            prompt_chars_total=prompt_chars_total,
-                            system_prompt_chars=system_prompt_chars,
-                            messages_count=len(messages),
-                            **extras,
-                        )
-                        self._logger.log_error(
-                            error_type="llm_call_failed",
-                            message="LLM call failed permanently",
-                            exception=error,
-                        )
+                        with suppress(Exception):
+                            call_kwargs["error"] = str(error)
+                        with suppress(Exception):
+                            self._logger.log_error(
+                                error_type="llm_call_failed",
+                                message="LLM call failed permanently",
+                                exception=error,
+                            )
                         raise
+                    except BaseException as error:
+                        with suppress(Exception):
+                            if "error" not in call_kwargs:
+                                call_kwargs["error"] = (
+                                    "cancelled"
+                                    if isinstance(error, asyncio.CancelledError)
+                                    else type(error).__name__
+                                )
+                        raise
+                    finally:
+                        # Single exit path guarantees one llm.call event per started ainvoke().
+                        # Telemetry errors must never mask the provider result, retry, or cancel.
+                        with suppress(Exception):
+                            duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
+                            extras = _build_full_trace_extras(full_trace, messages, completion_text)
+                            self._logger.log_llm_call(
+                                model,
+                                duration_ms=duration_ms,
+                                success=call_success,
+                                prompt_chars_total=prompt_chars_total,
+                                system_prompt_chars=system_prompt_chars,
+                                messages_count=len(messages),
+                                **call_kwargs,
+                                **extras,
+                            )
         except (OpenAIAuthenticationError, PermissionDeniedError) as error:
             # Provider credentials are owned by this service, not the HTTP caller.
             raise UpstreamAuthenticationError(

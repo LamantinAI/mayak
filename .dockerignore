@@ -57,6 +57,10 @@ logs/
 # Testing and tool caches
 # Every entry below is a local artifact the runtime never reads. They were listed in .gitignore
 # but not here, so they stayed out of git and went into the image anyway.
+*.mutation-backup
+*.mutation-backup.meta.json
+*.mutation-check-*
+*.mutation-restore-*
 .tox/
 .nox/
 .coverage

@@ -31,6 +31,31 @@ _span_stats: contextvars.ContextVar[Optional[SpanStats]] = contextvars.ContextVa
     "ai_span_stats", default=None
 )
 
+
+# Root-scoped exception identity tracking so tracebacks are deduplicated without mutating exceptions.
+# Closing drops references and prevents background tasks inheriting this ContextVar from retaining
+# earlier exceptions or accumulating new ones after the root span exits.
+class LoggedExceptionsState:
+    __slots__ = ("_seen",)
+
+    def __init__(self) -> None:
+        self._seen: Optional[list[BaseException]] = []
+
+    def contains(self, exc: BaseException) -> bool:
+        return self._seen is not None and any(item is exc for item in self._seen)
+
+    def add(self, exc: BaseException) -> None:
+        if self._seen is not None and not any(item is exc for item in self._seen):
+            self._seen.append(exc)
+
+    def close(self) -> None:
+        self._seen = None
+
+
+_logged_exceptions: contextvars.ContextVar[Optional[LoggedExceptionsState]] = (
+    contextvars.ContextVar("ai_logged_exceptions", default=None)
+)
+
 # ==================== CONTEXT MANAGEMENT ====================
 
 
@@ -142,3 +167,31 @@ def increment_span_stat(key: str, value: int = 1) -> None:
 def reset_span_stats(token: contextvars.Token[Optional[SpanStats]]) -> None:
     # Reset span stats to previous state.
     _span_stats.reset(token)
+
+
+# Root-scoped exception identity tracking so tracebacks are deduplicated without mutating exceptions.
+def init_logged_exceptions() -> tuple[
+    contextvars.Token[Optional[LoggedExceptionsState]], LoggedExceptionsState
+]:
+    state = LoggedExceptionsState()
+    return _logged_exceptions.set(state), state
+
+
+def is_exception_logged(exc: BaseException) -> bool:
+    state = _logged_exceptions.get()
+    return state is not None and state.contains(exc)
+
+
+def mark_exception_logged(exc: BaseException) -> None:
+    state = _logged_exceptions.get()
+    if state is not None:
+        state.add(exc)
+
+
+def reset_logged_exceptions(
+    token: contextvars.Token[Optional[LoggedExceptionsState]],
+    state: Optional[LoggedExceptionsState] = None,
+) -> None:
+    if state is not None:
+        state.close()
+    _logged_exceptions.reset(token)

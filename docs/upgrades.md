@@ -19,6 +19,7 @@ and let each row's check tell you whether your copy already has the change. Port
 
 | since | pull requests | what the batch was |
 |---|---|---|
+| 1.3.7 | JSON dependency migration (meteorjson and a refreshed LangSmith lock), root-mismatch guard in full migration validator (A01), isolated-clone template mutation runner with separate `--record` candidate output (A02), telemetry-resilient per-attempt LLM logging (B03), class-based logging context managers with closable root-scoped exception deduplication (B04), consistent multi-root HTTP trace summary binding and incomplete-with-error rendering (A04) | **Porting the 1.3.7 changes** below; A02 is template-only (do not port when `scripts/run_mutations.py` was removed). |
 | 1.3.6 | batched pre-test E2E database cleanup with `_seed_after_truncate` hook, `[tool.coverage.report].omit` parity under subprocess coverage, historical `ADR-010` preserved verbatim on vertical extraction | **Porting the 1.3.6 changes** below; `tests/functional/conftest.py` is replaced whole when the service never changed it. |
 | 1.3.5 | `make serve` (a start command that never migrates), the release-and-rollback recipe with its opt-in previous-release check, `verify: BLOCKED` when Docker E2E cannot run, coverage of lines reached only through a subprocess | **Porting the 1.3.5 changes** below; `scripts/verify_change.py` is replaced whole when the service never changed it. |
 | 1.3.4 | early read-only Alembic graph and PostgreSQL preflight in `make verify`, env-only and `CI=true` reachability without `.env`, non-loopback `.env` and bad-config diagnostics | **Porting the 1.3.4 changes** below; `scripts/validate_migrations.py` and `scripts/verify_change.py` are replaced whole when the service never changed them. |
@@ -37,6 +38,33 @@ and let each row's check tell you whether your copy already has the change. Port
 
 A pull request to the template that changes what a service inherits adds its row here, and its
 lines below, in the same pull request.
+
+## Porting the 1.3.7 changes
+
+The reference is `git -C <mayak> diff v1.3.6 v1.3.7`. No business API, database table, Alembic
+revision, `/health/ready` status policy, raw NDJSON event format, `entrypoint.sh` mode, coverage
+threshold (`60%` / `80%`) changes.
+
+**JSON dependency migration.** Replace `orjson` with `meteorjson==3.13.0` in the project
+dependencies and use `import meteorjson` in the serializer, NDJSON formatter and their tests.
+Update any service-specific imports too. Run `uv lock --upgrade-package langsmith==0.16.12`
+and `uv sync --frozen`. Confirm that `uv tree --frozen` contains no remaining dependency on
+`orjson`, run `make audit-deps`, and rebuild images from the refreshed lock. Check redaction
+and JSON log output before deploying. The [maintainer](https://pypi.org/project/meteorjson/)
+commits to support through May 31, 2027. Reassess the dependency before that date.
+
+| Change | Affected paths & what to port | Independent verification |
+|---|---|---|
+| **A01 — Reject foreign `root_dir` before DB/Alembic access** | `scripts/validate_migrations.py` (`_same_physical_dir`, early `migrations.root_mismatch` in `collect_migration_issues`, playbook and remediation lines). Replace whole when the service never edited `scripts/validate_migrations.py`. | Call `collect_migration_issues(other_dir, require_database=False)` (with `POSTGRES_ENABLED=true` and `false`) and confirm `migrations.root_mismatch` (`command_name="root"`, `severity="error"`, `returncode=1`) with zero DB/Alembic calls; run `uv run python scripts/doctor_ai_context.py --rule migrations.root_mismatch`. |
+| **A02 — Isolated-clone mutation runner (template-only)** | `scripts/run_mutations.py`, `docs/mutations/`, `.gitignore`, `.dockerignore`. Runs all mutations in one disposable local Git clone outside the user checkout and writes `--record` output to a unique `logs/mutations/*.candidate.json` file without modifying the input catalogue. **Do not port** into a product where `scripts/run_mutations.py` and `tests/template/` were removed by bootstrap, and never copy `tests/template/` back into a product. | Template-only: run `uv run pytest -q tests/template/test_run_mutations.py`. |
+| **B03 — Telemetry-resilient per-attempt `llm.call` logging** | `project/infrastructure/agents/llm_service_live.py`, `tests/application/test_llm_service_retry.py`. Unify attempt telemetry in a single `finally` path and isolate telemetry field/handler `Exception` failures so malformed HTTP 200 replies (`invalid_provider_reply`), retries, 401/SDK translations, successes, and in-call cancellations (`cancelled`) always preserve their real outcome even when `log_error` or `log_llm_call` fails. **Shelfmark note:** preserve any service-local LLM retry/backoff and error-translation policy while adopting telemetry isolation and per-attempt logging. | Run `uv run pytest -q tests/application/test_llm_service_retry.py tests/application/test_llm_service.py` including malformed HTTP 200 replies and failing `log_error` / `log_llm_call` handlers, verifying outcome, retry count, `__cause__`, and task cancellation. |
+| **B04 — Preserve exception identity and release closed root refs** | `project/core/logging/logger.py`, `project/core/logging/context.py`, `tests/application/test_logging_api.py`. Replace generator `@contextmanager` scopes with class-based `__enter__`/`__exit__` managers and a closable root-scoped `LoggedExceptionsState` ContextVar so frozen/immutable exceptions propagate unchanged, mutable exceptions gain no attributes, and background tasks inheriting the context release earlier exceptions and cannot accumulate new ones after the root closes. | Run `uv run pytest -q tests/application/test_logging_api.py tests/application/test_request_summary_outcome.py` and verify frozen exception identity plus weakref collection before a background task exits. |
+| **A04 — Consistent multi-root HTTP trace summaries & incomplete-with-error visibility** | Port `project/core/logging/trace_tree.py` and `project/core/logging/trace_formatter.py` **together** as a matched pair, plus `tests/application/test_trace_formatter_*.py` and `docs/tracing.md`. Each HTTP root renders in start order; `request.summary` is bound only after verifying `root_span_id` and `span_id` ancestry consistency (conflicting, duplicate, and unknown-root summaries go to `[Unbound events]` regardless of arrival order); unfinished starts render `INCOMPLETE` even alongside inner errors; non-object JSON lines are skipped in `trace_inventory`. | Run `uv run pytest -q tests/application/test_trace_formatter_*.py` and verify conflicting/rotated summaries, child-span ancestry, and incomplete roots with inner errors. |
+
+**Provenance and rollback:**
+- For a **new service** created from `v1.3.7`, confirm `template.version` and `template.source_tree` in `docs/project_context.json`.
+- For an **existing service**, keep its original creation provenance intact and record the ported `1.3.7` fixes separately in the service's upgrade history or commit log, then run `make verify DIFF_COMPARE_BRANCH=<base> E2E=1`.
+- **Rollback:** no database schema rollback is required for `1.3.7`. On regression, revert to the previous image/commit (along with its paired tests and manifest digests in the template). Before reverting the template to the `1.3.6` mutation runner, confirm local edits are saved and no `.mutation-backup*` files remain; adopt any `logs/mutations/*.candidate.json` baseline only after manual comparison.
 
 ## Porting the 1.3.6 changes
 

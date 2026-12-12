@@ -1,12 +1,12 @@
 # FILE: project/core/serialization.py
-# SUMMARY: High-performance serialization utilities using orjson for structured data handling.
+# SUMMARY: High-performance serialization utilities using meteorjson for structured data handling.
 
 import dataclasses
 import reprlib
 from enum import Enum
 from typing import Any, Optional, Set
 
-import orjson
+import meteorjson
 
 # ==================== CONFIGURATION ====================
 
@@ -80,7 +80,7 @@ def safe_serialize(obj: Any, _depth: int = 0, _seen: Optional[Set[int]] = None) 
     _seen.add(id(obj))
 
     try:
-        # Handle dataclass serialization with orjson optimization.
+        # Handle dataclass serialization with meteorjson optimization.
         if dataclasses.is_dataclass(obj):
             return safe_serialize(dataclasses.asdict(obj), _depth + 1, _seen)  # type: ignore
 
@@ -110,14 +110,14 @@ def safe_serialize(obj: Any, _depth: int = 0, _seen: Optional[Set[int]] = None) 
                 return obj[:MAX_STRING_LENGTH] + "... [TRUNCATED]"
             return obj
 
-        # Handle primitive types that orjson can serialize directly.
+        # Handle primitive types that meteorjson can serialize directly.
         if obj is None or isinstance(obj, (bool, int, float)):
             return obj
 
-        # Handle generic object serialization with orjson fallback.
+        # Handle generic object serialization with meteorjson fallback.
         try:
-            # Try orjson serialization first for performance
-            orjson.dumps(obj)
+            # Try meteorjson serialization first for performance
+            meteorjson.dumps(obj)
             return obj
         except (TypeError, ValueError):
             # Fallback to repr for non-serializable objects
