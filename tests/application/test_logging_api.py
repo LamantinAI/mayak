@@ -377,3 +377,64 @@ class TestExceptionPreservationAndContextIsolation:
             with logger.span("nested_root", root=True):
                 pass
             assert get_current_span()[0] == outer.span_id
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("inherit", [False, True])
+    async def test_background_task_releases_closed_root_exceptions(
+        self, monkeypatch: pytest.MonkeyPatch, inherit: bool
+    ) -> None:
+        import contextvars
+        import gc
+        import weakref
+
+        raw = logging.getLogger("tests.application.test_logging_api.bg_lifetime")
+        monkeypatch.setattr(raw, "propagate", False)
+        monkeypatch.setattr(raw, "handlers", [logging.NullHandler()])
+        logger = get_logger("tests.application.test_logging_api.bg_lifetime")
+
+        class _TrackedError(Exception):
+            pass
+
+        gate, late, done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        late_refs: list[weakref.ReferenceType[_TrackedError]] = []
+
+        def log_late() -> None:
+            try:
+                with logger.span("late"):
+                    err = _TrackedError("late")
+                    late_refs.append(weakref.ref(err))
+                    raise err
+            except _TrackedError:
+                pass
+
+        async def child() -> None:
+            await gate.wait()
+            log_late()
+            late.set()
+            await done.wait()
+
+        def spawn() -> tuple[weakref.ReferenceType[_TrackedError], asyncio.Task[None]]:
+            with logger.span("root", root=True):
+                task = asyncio.create_task(
+                    child(), context=None if inherit else contextvars.Context()
+                )
+                try:
+                    with logger.span("child"):
+                        err = _TrackedError("initial")
+                        ref = weakref.ref(err)
+                        raise err
+                except _TrackedError:
+                    pass
+                return ref, task
+
+        ref, task = spawn()
+        await asyncio.sleep(0)
+        gc.collect()
+        first_alive = ref() is not None
+        gate.set()
+        await asyncio.wait_for(late.wait(), timeout=3)
+        gc.collect()
+        late_alive = late_refs[0]() is not None
+        done.set()
+        await task
+        assert (first_alive, late_alive) == (False, False)

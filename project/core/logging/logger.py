@@ -116,10 +116,10 @@ class _SpanScope:
             reset_current_error_id(error_id_token)
         if not self._tokens:
             return
-        span_tok, name_tok, stats_tok, logged_tok = self._tokens
+        span_tok, name_tok, stats_tok, logged_tok, logged_state = self._tokens
         self._tokens = ()
         if logged_tok is not None:
-            reset_logged_exceptions(logged_tok)
+            reset_logged_exceptions(logged_tok, logged_state)
         if stats_tok is not None:
             reset_span_stats(stats_tok)
         reset_span(span_tok, name_tok)
@@ -164,9 +164,9 @@ class _SpanScope:
         self._ctx = SpanContext(self._span_id)
 
         stats_tok = init_span_stats() if self._is_root_span else None
-        logged_tok = init_logged_exceptions() if self._is_root_span else None
+        logged_tok, logged_state = init_logged_exceptions() if self._is_root_span else (None, None)
         span_tok, name_tok = set_span(self._span_id, self._name)
-        self._tokens = (span_tok, name_tok, stats_tok, logged_tok)
+        self._tokens = (span_tok, name_tok, stats_tok, logged_tok, logged_state)
 
         if self._emit_lifecycle:
             start_data: LogPayload = {**self._metadata}

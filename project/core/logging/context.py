@@ -30,8 +30,30 @@ _current_error_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVa
 _span_stats: contextvars.ContextVar[Optional[SpanStats]] = contextvars.ContextVar(
     "ai_span_stats", default=None
 )
-_logged_exceptions: contextvars.ContextVar[Optional[list[BaseException]]] = contextvars.ContextVar(
-    "ai_logged_exceptions", default=None
+
+
+# Root-scoped exception identity tracking so tracebacks are deduplicated without mutating exceptions.
+# Closing drops references and prevents background tasks inheriting this ContextVar from retaining
+# earlier exceptions or accumulating new ones after the root span exits.
+class LoggedExceptionsState:
+    __slots__ = ("_seen",)
+
+    def __init__(self) -> None:
+        self._seen: Optional[list[BaseException]] = []
+
+    def contains(self, exc: BaseException) -> bool:
+        return self._seen is not None and any(item is exc for item in self._seen)
+
+    def add(self, exc: BaseException) -> None:
+        if self._seen is not None and not any(item is exc for item in self._seen):
+            self._seen.append(exc)
+
+    def close(self) -> None:
+        self._seen = None
+
+
+_logged_exceptions: contextvars.ContextVar[Optional[LoggedExceptionsState]] = (
+    contextvars.ContextVar("ai_logged_exceptions", default=None)
 )
 
 # ==================== CONTEXT MANAGEMENT ====================
@@ -148,20 +170,28 @@ def reset_span_stats(token: contextvars.Token[Optional[SpanStats]]) -> None:
 
 
 # Root-scoped exception identity tracking so tracebacks are deduplicated without mutating exceptions.
-def init_logged_exceptions() -> contextvars.Token[Optional[list[BaseException]]]:
-    return _logged_exceptions.set([])
+def init_logged_exceptions() -> tuple[
+    contextvars.Token[Optional[LoggedExceptionsState]], LoggedExceptionsState
+]:
+    state = LoggedExceptionsState()
+    return _logged_exceptions.set(state), state
 
 
 def is_exception_logged(exc: BaseException) -> bool:
-    seen = _logged_exceptions.get()
-    return seen is not None and any(item is exc for item in seen)
+    state = _logged_exceptions.get()
+    return state is not None and state.contains(exc)
 
 
 def mark_exception_logged(exc: BaseException) -> None:
-    seen = _logged_exceptions.get()
-    if seen is not None and not any(item is exc for item in seen):
-        seen.append(exc)
+    state = _logged_exceptions.get()
+    if state is not None:
+        state.add(exc)
 
 
-def reset_logged_exceptions(token: contextvars.Token[Optional[list[BaseException]]]) -> None:
+def reset_logged_exceptions(
+    token: contextvars.Token[Optional[LoggedExceptionsState]],
+    state: Optional[LoggedExceptionsState] = None,
+) -> None:
+    if state is not None:
+        state.close()
     _logged_exceptions.reset(token)
