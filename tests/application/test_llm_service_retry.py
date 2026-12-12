@@ -1,6 +1,7 @@
 # FILE: tests/application/test_llm_service_retry.py
 # SUMMARY: Tests for the retry policy and token accounting of live LLM calls.
 
+import asyncio
 import email.utils
 import json
 import time
@@ -151,6 +152,9 @@ class TestRetryPolicy:
 
         assert instance._bound_llm.ainvoke.await_count == limit
         assert raised.value.__cause__ is provider_error
+        calls = instance._logger.log_llm_call.call_args_list
+        assert [c.kwargs["success"] for c in calls] == [False] * limit
+        assert all(c.kwargs["duration_ms"] >= 0 for c in calls)
 
     # Only the provider's transient shapes are retryable; a bug must surface immediately.
     @pytest.mark.unit
@@ -161,6 +165,9 @@ class TestRetryPolicy:
             await instance._call_llm_with_retry([HumanMessage(content="hi")])
 
         assert instance._bound_llm.ainvoke.await_count == 1
+        assert [c.kwargs["success"] for c in instance._logger.log_llm_call.call_args_list] == [
+            False
+        ]
 
     @pytest.mark.unit
     async def test_uninitialised_provider_is_named(self, test_settings: FixtureSettings) -> None:
@@ -169,6 +176,8 @@ class TestRetryPolicy:
 
         with pytest.raises(Exception, match="not initialized"):
             await instance._call_llm_with_retry([HumanMessage(content="hi")])
+
+        assert instance._logger.log_llm_call.call_count == 0
 
     # A malformed 200 raises one of these; a raw parsing exception otherwise reached the caller.
     @pytest.mark.unit
@@ -191,6 +200,10 @@ class TestRetryPolicy:
             await instance._call_llm_with_retry([HumanMessage(content="hi")])
 
         assert instance._bound_llm.ainvoke.await_count == 1
+        kwargs = instance._logger.log_llm_call.call_args.kwargs
+        assert kwargs["success"] is False
+        assert kwargs["error"] == "invalid_provider_reply"
+        assert kwargs["duration_ms"] >= 0
 
     # Through the real client, not a raised stand-in: ChatOpenAI turns a 200 whose content is an
     # object into pydantic's ValidationError while building the AIMessage. That was a 500 until
@@ -221,6 +234,45 @@ class TestRetryPolicy:
 
         assert isinstance(caught.value.__cause__, ValidationError)
         assert len(requests) == 1
+        kwargs = instance._logger.log_llm_call.call_args.kwargs
+        assert kwargs["success"] is False
+        assert kwargs["error"] == "invalid_provider_reply"
+        assert "not-a-key" not in str(kwargs)
+
+    @pytest.mark.unit
+    async def test_cancel_during_wait_logs_only_started_attempt_and_preserves_identity(
+        self, test_settings: FixtureSettings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cancel_in_call = asyncio.CancelledError()
+        in_call = _build_instance(test_settings, side_effect=cancel_in_call)
+        with pytest.raises(asyncio.CancelledError) as caught:
+            await in_call._call_llm_with_retry([HumanMessage(content="hi")])
+        assert caught.value is cancel_in_call
+        assert in_call._bound_llm.ainvoke.await_count == 1
+        assert in_call._logger.log_llm_call.call_args.kwargs["error"] == "cancelled"
+
+        # Wait between attempts is not an attempt: cancel while sleeping after a 429 Retry-After.
+        started_wait = asyncio.Event()
+        monkeypatch.setattr(live_module, "_wait_after_retry_header", lambda _s: 10.0)
+        waiting = _build_instance(
+            test_settings,
+            side_effect=[_rate_limit_error(headers={"retry-after": "10"}), AIMessage(content="ok")],
+        )
+        orig_log = waiting._logger.log_llm_call
+
+        def on_log(*a: Any, **kw: Any) -> None:
+            started_wait.set()
+            orig_log(*a, **kw)
+
+        waiting._logger.log_llm_call = MagicMock(side_effect=on_log)
+        task = asyncio.create_task(waiting._call_llm_with_retry([HumanMessage(content="hi")]))
+        await started_wait.wait()
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert waiting._bound_llm.ainvoke.await_count == 1
+        assert waiting._logger.log_llm_call.call_count == 1
 
 
 # Mirrors the SDK's own 120s cap and its three header shapes (ms, seconds, HTTP-date).
@@ -275,6 +327,9 @@ class TestProviderErrorsBecomeDomainErrors:
         # A subclass of ExternalServiceError: the caller's own credentials were never in question.
         assert isinstance(raised.value, ExternalServiceError)
         assert instance._bound_llm.ainvoke.await_count == 1
+        assert [c.kwargs["success"] for c in instance._logger.log_llm_call.call_args_list] == [
+            False
+        ]
 
     @pytest.mark.unit
     @pytest.mark.parametrize(
@@ -337,6 +392,9 @@ class TestProviderErrorsBecomeDomainErrors:
 
         assert raised.value is provider_error
         assert not isinstance(raised.value, ExternalServiceError)
+        assert [c.kwargs["success"] for c in instance._logger.log_llm_call.call_args_list] == [
+            False
+        ]
 
     @pytest.mark.unit
     async def test_the_permanent_failure_is_still_logged_before_it_is_translated(
@@ -364,15 +422,18 @@ class TestTokenAccounting:
             content="ok",
             usage_metadata={"input_tokens": 11, "output_tokens": 5, "total_tokens": 16},
         )
-        instance = _build_instance(test_settings, return_value=reply)
+        instance = _build_instance(test_settings, side_effect=[_timeout_error(), reply])
 
         await instance._call_llm_with_retry([HumanMessage(content="hi")])
 
-        kwargs = instance._logger.log_llm_call.call_args.kwargs
-        assert kwargs["input_tokens"] == 11
-        assert kwargs["output_tokens"] == 5
-        assert kwargs["total_tokens"] == 16
-        assert kwargs["success"] is True
+        first, second = [c.kwargs for c in instance._logger.log_llm_call.call_args_list]
+        assert first["success"] is False and "input_tokens" not in first
+        assert (second["input_tokens"], second["output_tokens"], second["total_tokens"]) == (
+            11,
+            5,
+            16,
+        )
+        assert second["success"] is True
 
     @pytest.mark.unit
     async def test_missing_usage_metadata_logs_none_not_zero(
