@@ -87,8 +87,8 @@ HISTORICAL_ADRS = frozenset({"docs/adr/ADR-010-what-the-gates-do-not-see.md"})
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "e6ebcde79cf74077da1bd17b716f4c3b3711ef37a087af4c8725c80485ddcffc",
     "scripts/check_product_from_template.py": "6922ec3fda5aae0fa18b9693258656b309c9754a6e8849f57d5f1311619b3baa",
-    "scripts/extract_reference_vertical.py": "36c46ce3435ebd2bb765bd27e0a88807cb78c021f5b47686b7c0430071027cf3",
-    "scripts/run_mutations.py": "00a1ed1bbf200f4622e084ba062a9676502bcffab8eed366ce9d01608ef9b7e0",
+    "scripts/extract_reference_vertical.py": "91dfe591bf6320e192a6ce2f5163c8d00d13ced2711c45a87baed7fe29e57503",
+    "scripts/run_mutations.py": "ecd8e3c8769146bb30e22df6d9bfdb4d20546af8f25f27826e1acca48eed9275",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
     "tests/template/test_doctor_ai_context.py": "0b5888edd08358fa77147667a6f5f2ebc93942e805ef2f25a8122d7d7c467a4d",

@@ -551,42 +551,65 @@ def _compose_project_has_resources(project: str, env: Mapping[str, str]) -> bool
     return False
 
 
+def _teardown_compose_stack(
+    proj: str, files: Sequence[Path], clone_dir: Path, clone_env: Mapping[str, str]
+) -> str | None:
+    if not shutil.which("docker", path=clone_env.get("PATH")):
+        return None
+    existing = [f for f in files if f.is_file()]
+    if not existing or not _compose_project_has_resources(proj, clone_env):
+        return None
+    cmd = ["docker", "compose", "-p", proj]
+    for f in existing:
+        cmd.extend(["-f", str(f)])
+    cmd.extend(["down", "-v", "--remove-orphans"])
+    try:
+        done = subprocess.run(
+            cmd,
+            cwd=clone_dir,
+            env=dict(clone_env),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if done.returncode != 0:
+            detail = (done.stderr or done.stdout).strip()[-240:]
+            return f"compose teardown failed for {proj}: {detail}"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"compose teardown error for {proj}: {exc}"
+    return None
+
+
+def _release_db_stack_before_e2e(
+    tier_name: str, command: Sequence[str], clone_dir: Path, clone_env: Mapping[str, str]
+) -> None:
+    # Stop the clone's db-tier compose stack before starting the functional e2e stack so the two
+    # never hold two Docker bridge networks at once on constrained shared hosts.
+    if tier_name != "e2e" and not any("test-e2e" in part for part in command):
+        return
+    db_proj, _ = _clone_compose_projects(clone_dir)
+    _teardown_compose_stack(
+        db_proj, [clone_dir / "tests" / "db" / "docker-compose.yml"], clone_dir, clone_env
+    )
+
+
 def _cleanup_clone(clone_root: Path, clone_dir: Path, clone_env: Mapping[str, str]) -> list[str]:
     errors: list[str] = []
     db_proj, e2e_proj = _clone_compose_projects(clone_dir)
-    if shutil.which("docker", path=clone_env.get("PATH")):
-        stacks = (
-            (db_proj, [clone_dir / "tests" / "db" / "docker-compose.yml"]),
-            (
-                e2e_proj,
-                [
-                    clone_dir / "tests" / "functional" / "docker-compose.yml",
-                    clone_dir / "tests" / "functional" / "docker-compose.postgres.yml",
-                ],
-            ),
-        )
-        for proj, files in stacks:
-            existing = [f for f in files if f.is_file()]
-            if not existing or not _compose_project_has_resources(proj, clone_env):
-                continue
-            cmd = ["docker", "compose", "-p", proj]
-            for f in existing:
-                cmd.extend(["-f", str(f)])
-            cmd.extend(["down", "-v", "--remove-orphans"])
-            try:
-                done = subprocess.run(
-                    cmd,
-                    cwd=clone_dir,
-                    env=dict(clone_env),
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                )
-                if done.returncode != 0:
-                    detail = (done.stderr or done.stdout).strip()[-240:]
-                    errors.append(f"compose teardown failed for {proj}: {detail}")
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                errors.append(f"compose teardown error for {proj}: {exc}")
+    stacks = (
+        (db_proj, [clone_dir / "tests" / "db" / "docker-compose.yml"]),
+        (
+            e2e_proj,
+            [
+                clone_dir / "tests" / "functional" / "docker-compose.yml",
+                clone_dir / "tests" / "functional" / "docker-compose.postgres.yml",
+            ],
+        ),
+    )
+    for proj, files in stacks:
+        err = _teardown_compose_stack(proj, files, clone_dir, clone_env)
+        if err is not None:
+            errors.append(err)
     if clone_root.exists():
         try:
             shutil.rmtree(clone_root)
@@ -626,6 +649,7 @@ def _run_control_tiers(
     for name, command in tiers.items():
         verify_origin_unchanged(snapshot)
         _verify_clone_clean_targets(clone_dir, clean_state)
+        _release_db_stack_before_e2e(name, command, clone_dir, clone_env)
         results[name] = run_tier(command, cwd=clone_dir, env=clone_env)
         verify_origin_unchanged(snapshot)
         _verify_clone_clean_targets(clone_dir, clean_state)
@@ -657,6 +681,7 @@ def _measure_one_in_clone(
         for name, command in tiers.items():
             verify_origin_unchanged(snapshot)
             _verify_clone_target(clone_target, relative, mutated_bytes, original_mode)
+            _release_db_stack_before_e2e(name, command, clone_dir, clone_env)
             results[name] = run_tier(command, cwd=clone_dir, env=clone_env)
             verify_origin_unchanged(snapshot)
             _verify_clone_target(clone_target, relative, mutated_bytes, original_mode)
@@ -819,7 +844,12 @@ def _run_main(args: argparse.Namespace) -> int:
             }
             control = _run_control_tiers(tiers, clone_dir, clone_env, snapshot, clean_state)
             for name, result in control.items():
-                print(f"control {name}: {result.state} in {result.seconds} s")
+                detail = (
+                    f" ({result.first_error})"
+                    if result.state != "green" and result.first_error
+                    else ""
+                )
+                print(f"control {name}: {result.state} in {result.seconds} s{detail}")
             if any(result.state != "green" for result in control.values()):
                 early_exit = 2
             else:
