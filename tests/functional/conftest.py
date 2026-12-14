@@ -2,7 +2,9 @@
 # SUMMARY: Pytest fixtures for functional E2E tests providing database connections, HTTP clients, and request helpers.
 
 import asyncio
+import json
 import os
+from pathlib import Path
 from typing import Any, AsyncGenerator
 
 import httpx
@@ -206,3 +208,44 @@ async def load_test_data(postgres_connection: AsyncConnection[TupleRow]) -> Load
         await postgres_connection.commit()
 
     return inner
+
+
+_CORE_E2E_FILES = frozenset({"test_health_api.py", "test_migration_lock.py"})
+_E2E_SUMMARY_PREFIX = "MAYAK_E2E_SUMMARY: "
+
+
+def _functional_rel_file(rootpath: Path, nodeid: str) -> str:
+    raw = nodeid.split("::", 1)[0]
+    path = Path(raw)
+    if not path.is_absolute():
+        path = (rootpath / path).resolve()
+    src_dir = (Path(__file__).resolve().parent / "src").resolve()
+    try:
+        return path.relative_to(src_dir).as_posix()
+    except ValueError:
+        return path.name
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    rootpath = Path(terminalreporter.config.rootpath)
+    stats = terminalreporter.stats
+    passed = {r.nodeid for r in stats.get("passed", ()) if getattr(r, "when", None) == "call"}
+    failed = {r.nodeid for key in ("failed", "error") for r in stats.get(key, ())}
+    skipped = {r.nodeid for r in stats.get("skipped", ())} - passed - failed
+    deselected = [item.nodeid for item in stats.get("deselected", ())]
+    executed = passed | failed
+    prod_exec = {n for n in executed if _functional_rel_file(rootpath, n) not in _CORE_E2E_FILES}
+    prod_skip = {n for n in skipped if _functional_rel_file(rootpath, n) not in _CORE_E2E_FILES}
+    prod_desel = [n for n in deselected if _functional_rel_file(rootpath, n) not in _CORE_E2E_FILES]
+    payload = {
+        "executed": len(executed),
+        "passed": len(passed),
+        "failed": len(failed),
+        "skipped": len(skipped),
+        "deselected": len(deselected),
+        "product_executed": len(prod_exec),
+        "product_skipped": len(prod_skip),
+        "product_deselected": len(prod_desel),
+        "executed_product_files": sorted({_functional_rel_file(rootpath, n) for n in prod_exec}),
+    }
+    terminalreporter.write_line(f"{_E2E_SUMMARY_PREFIX}{json.dumps(payload, sort_keys=True)}")

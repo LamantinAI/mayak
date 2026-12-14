@@ -28,7 +28,7 @@ _SELECT_BY_ID = (
 )
 _SELECT_BY_STATUS = (
     "SELECT id, title, details, status, created_at, updated_at FROM reference_tasks "
-    "WHERE status = %s ORDER BY created_at DESC LIMIT %s"
+    "WHERE status = %s ORDER BY created_at DESC, id DESC LIMIT %s"
 )
 
 # The timestamp predicate protects against stale writes. RETURNING reads what was stored in the

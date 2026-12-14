@@ -10,7 +10,7 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Sequence
 
 from validation_support.rendering import render_json
@@ -138,22 +138,63 @@ _SKIP_OPT_OUT_ENV = "MIGRATIONS_ALLOW_SKIP"
 _NOT_VERIFIED_BANNER = "MIGRATIONS NOT VERIFIED"
 
 
-# Report whether this project uses a relational store at all.
-# Returns: False when POSTGRES_ENABLED is explicitly disabled in the environment or .env.
-def postgres_is_enabled(root_dir: Path | None = None) -> bool:
+def _case_insensitive_lookup(
+    mapping: Mapping[str, str | None], target: str
+) -> tuple[str, str] | None:
+    lowered = target.lower()
+    for key, value in mapping.items():
+        if key.lower() == lowered and value is not None:
+            return key, value
+    return None
+
+
+# Resolve POSTGRES_ENABLED using the same priority and boolean rules as PostgresSettings:
+# environment (case-insensitive) -> .env -> PostgresSettings default (never .env.sample).
+def postgres_enabled_state(root_dir: Path | None = None) -> tuple[bool, str]:
     base = ROOT_DIR if root_dir is None else root_dir
-    value = os.environ.get("POSTGRES_ENABLED")
-    if value is None:
-        try:
+    env_path = base / ".env"
+    from pydantic import ValidationError
+    from pydantic_settings import BaseSettings, SettingsConfigDict
+    from project.core.config_settings_core import PostgresSettings
+
+    default_enabled = bool(PostgresSettings.model_fields["enabled"].default)
+
+    class _EnabledSetting(BaseSettings):
+        model_config = SettingsConfigDict(
+            env_file=env_path,
+            env_file_encoding="utf-8",
+            case_sensitive=False,
+            extra="ignore",
+            env_prefix="POSTGRES_",
+        )
+        enabled: bool = default_enabled
+
+    env_hit = _case_insensitive_lookup(os.environ, "POSTGRES_ENABLED")
+    if env_hit is not None:
+        origin = f"environment {env_hit[0]}"
+        source = f"{origin}={env_hit[1]}"
+    else:
+        dotenv_hit: tuple[str, str] | None = None
+        if env_path.is_file():
             from dotenv import dotenv_values
-        except ImportError:
-            pass
+
+            dotenv_hit = _case_insensitive_lookup(dotenv_values(env_path), "POSTGRES_ENABLED")
+        if dotenv_hit is not None:
+            origin = f".env {dotenv_hit[0]}"
+            source = f"{origin}={dotenv_hit[1]}"
         else:
-            for path in (base / ".env", base / ".env.sample"):
-                value = dotenv_values(path).get("POSTGRES_ENABLED")
-                if value is not None:
-                    break
-    return (value or "true").strip().lower() not in {"0", "false", "no", "off"}
+            origin = "PostgresSettings default"
+            source = f"{origin} (enabled={default_enabled})"
+    try:
+        return _EnabledSetting().enabled, source
+    except ValidationError:
+        return True, f"invalid {origin}"
+
+
+# Report whether this project uses a relational store at all.
+# Returns: False when POSTGRES_ENABLED is explicitly disabled in the environment, .env, or default.
+def postgres_is_enabled(root_dir: Path | None = None) -> bool:
+    return postgres_enabled_state(root_dir)[0]
 
 
 # Report whether an unreachable database may downgrade this gate to an informational skip.

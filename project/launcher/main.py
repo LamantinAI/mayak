@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from project.core.composition_root import CompositionRoot
 from project.core.config import get_settings
 from project.core.lifecycle import create_lifespan
-from project.core.logging import get_logger, setup_logging
+from project.core.logging import get_logger, get_span_stats, setup_logging
 from project.domain.exceptions import ProjectError
 
 # Signals a process manager sends to ask for shutdown, and which must not be fatal here.
@@ -244,10 +244,10 @@ def main() -> None:
             # a process an operator can only SIGKILL.
             _restore_termination_default()
 
-            # Ensure proper cleanup and logging of application shutdown.
-            logger.log_system_event(
-                event_name="application_shutdown_complete", category="lifecycle"
-            )
+            # The lifespan reports cleanup in each worker. The launcher can
+            # only report the status observed in its own process.
+            if (get_span_stats() or {}).get("cleanup_failed"):
+                span_ctx.output["status"] = "shutdown_incomplete"
 
     # Prepend LLM-friendly trace summary to the log file.
     # This runs AFTER the application_lifecycle span closes (all events flushed).

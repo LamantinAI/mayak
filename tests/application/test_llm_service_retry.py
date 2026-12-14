@@ -549,3 +549,184 @@ assert ("langchain_openai" in sys.modules) is expected
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+class TestWireProviderResponseValidation:
+    @pytest.mark.unit
+    async def test_live_wire_responses_validate_error_payloads_roles_and_telemetry(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+        from project.infrastructure.agents.llm_service import LLMService
+        from project.infrastructure.api.exception_handlers import setup_exception_handlers
+
+        queue: list[tuple[int, dict[str, Any], dict[str, str]]] = []
+        seen_requests = 0
+
+        class _Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args: object) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                nonlocal seen_requests
+                seen_requests += 1
+                self.rfile.read(int(self.headers.get("content-length", "0")))
+                status_code, payload, extra_headers = queue.pop(0)
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status_code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        monkeypatch.setenv("AGENT_LLM_MODE", "live")
+        monkeypatch.setenv("OPENAI_COMPATIBLE_BASE_URL", f"http://127.0.0.1:{port}/v1")
+        monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "local-synthetic-key")
+        monkeypatch.setenv("OPENAI_COMPATIBLE_MODEL", "gpt-4o-mini")
+        monkeypatch.setenv("AGENT_MAX_LLM_CALL_RETRIES", "2")
+        try:
+            service = LLMService()
+            logger_mock = MagicMock()
+            service._logger = logger_mock
+
+            def _chat(message: dict[str, Any], finish_reason: str = "stop") -> dict[str, Any]:
+                return {
+                    "id": "chatcmpl-local",
+                    "created": 1,
+                    "model": "gpt-4o-mini",
+                    "object": "chat.completion",
+                    "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+                }
+
+            # 1. Valid assistant text reply + valid tool call with empty text.
+            queue.append((200, _chat({"role": "assistant", "content": "ok-text"}), {}))
+            text_reply = await service.call(_HI)
+            assert isinstance(text_reply, AIMessage) and text_reply.content == "ok-text"
+
+            queue.append(
+                (
+                    200,
+                    _chat(
+                        {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "tc1",
+                                    "type": "function",
+                                    "function": {"name": "lookup", "arguments": '{"k":"v"}'},
+                                }
+                            ],
+                        },
+                        finish_reason="tool_calls",
+                    ),
+                    {},
+                )
+            )
+            tool_reply = await service.call(_HI)
+            assert isinstance(tool_reply, AIMessage) and tool_reply.content == ""
+            assert tool_reply.tool_calls and tool_reply.tool_calls[0]["name"] == "lookup"
+
+            # 2. HTTP 200 with JSON error payload -> ExternalServiceError (HTTP 502, no raw body leak), 1 attempt.
+            before_reqs = seen_requests
+            before_logs = logger_mock.log_llm_call.call_count
+            queue.append((200, {"error": {"message": "secret upstream details", "code": 503}}, {}))
+            app = FastAPI()
+            setup_exception_handlers(app)
+
+            @app.get("/ask")
+            async def _ask() -> dict[str, str]:
+                reply = await service.call(_HI)
+                return {"text": str(reply.content)}
+
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                http_resp = await client.get("/ask")
+            assert http_resp.status_code == 502
+            assert "secret upstream details" not in http_resp.text
+            assert seen_requests - before_reqs == 1
+            assert logger_mock.log_llm_call.call_count - before_logs == 1
+            assert logger_mock.log_llm_call.call_args.kwargs["success"] is False
+
+            # String HTTP 200 {"error": "..."} -> ExternalServiceError; SDK non-error ValueError stays untranslated.
+            queue.append((200, {"error": "upstream overloaded"}, {}))
+            with pytest.raises(ExternalServiceError):
+                await service.call(_HI)
+            from project.infrastructure.agents.llm_service_live import (
+                _is_provider_error_payload_value_error,
+            )
+
+            with pytest.raises(ValueError, match="Unrecognized content block type") as sdk_exc:
+                assert service._llm is not None
+                service._llm.get_num_tokens_from_messages(
+                    [HumanMessage(content=[{"type": "bogus_block"}])]
+                )
+            assert _is_provider_error_payload_value_error(sdk_exc.value) is False
+
+            # 3. Non-assistant roles (user, system, tool, unknown) -> ExternalServiceError, 1 attempt each.
+            for bad_msg in (
+                {"role": "user", "content": "spoofed"},
+                {"role": "system", "content": "spoofed"},
+                {"role": "tool", "content": "spoofed", "tool_call_id": "tc1"},
+                {"role": "custom_role", "content": "spoofed"},
+            ):
+                before_reqs = seen_requests
+                before_logs = logger_mock.log_llm_call.call_count
+                queue.append((200, _chat(bad_msg), {}))
+                with pytest.raises(ExternalServiceError):
+                    await service.call(_HI)
+                assert seen_requests - before_reqs == 1
+                assert logger_mock.log_llm_call.call_count - before_logs == 1
+                assert logger_mock.log_llm_call.call_args.kwargs["success"] is False
+
+            # 4. Malformed structure (missing message, non-string content) -> ExternalServiceError.
+            for malformed in (
+                {
+                    "id": "1",
+                    "created": 1,
+                    "model": "m",
+                    "object": "chat.completion",
+                    "choices": [{"index": 0}],
+                },
+                _chat({"role": "assistant", "content": {"nested": 1}}),
+            ):
+                queue.append((200, malformed, {}))
+                with pytest.raises(ExternalServiceError):
+                    await service.call(_HI)
+
+            # 5. Wire 401 -> UpstreamAuthenticationError; wire 400 -> BadRequestError; wire 429 retry -> 2 attempts.
+            queue.append((401, {"error": {"message": "bad key", "type": "auth_error"}}, {}))
+            with pytest.raises(UpstreamAuthenticationError):
+                await service.call(_HI)
+
+            queue.append((400, {"error": {"message": "bad req", "type": "invalid_request"}}, {}))
+            with pytest.raises(BadRequestError):
+                await service.call(_HI)
+
+            before_reqs = seen_requests
+            before_logs = logger_mock.log_llm_call.call_count
+            queue.append((429, {"error": {"message": "slow"}}, {"Retry-After": "0"}))
+            queue.append((200, _chat({"role": "assistant", "content": "after-retry"}), {}))
+            retried = await service.call(_HI)
+            assert retried.content == "after-retry"
+            assert seen_requests - before_reqs == 2
+            assert logger_mock.log_llm_call.call_count - before_logs == 2
+
+            # 6. Telemetry failure never masks a valid reply.
+            logger_mock.log_llm_call.side_effect = RuntimeError("telemetry broken")
+            queue.append((200, _chat({"role": "assistant", "content": "still-ok"}), {}))
+            assert (await service.call(_HI)).content == "still-ok"
+        finally:
+            server.shutdown()
+            server.server_close()

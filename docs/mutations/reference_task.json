@@ -161,7 +161,7 @@
    "id": "update_timestamp_not_bumped",
    "kind": "concurrency",
    "file": "project/application/reference_task_service.py",
-   "find": "updated_at=datetime.now(timezone.utc),",
+   "find": "updated_at=_next_updated_at(current.updated_at),",
    "replace": "updated_at=current.updated_at,",
    "breaks": "the optimistic token never moves, so a second writer holding the same read overwrites the first (lost update)",
    "expect": [
@@ -243,13 +243,25 @@
    "id": "list_order_dropped",
    "kind": "sql",
    "file": "project/infrastructure/persistence/reference_task_repository.py",
-   "find": "WHERE status = %s ORDER BY created_at DESC LIMIT %s",
+   "find": "WHERE status = %s ORDER BY created_at DESC, id DESC LIMIT %s",
    "replace": "WHERE status = %s LIMIT %s",
    "breaks": "the list comes back in whatever order the table scan yields",
    "expect": [
     "test_list_filters_by_status_newest_first_within_the_page"
    ],
    "mechanism": "direct, db tier: rows inserted in the reverse of the expected order, so heap order is wrong"
+  },
+  {
+   "id": "list_tiebreak_dropped",
+   "kind": "sql",
+   "file": "project/infrastructure/persistence/reference_task_repository.py",
+   "find": "ORDER BY created_at DESC, id DESC",
+   "replace": "ORDER BY created_at DESC",
+   "breaks": "rows with equal created_at have non-deterministic order and inconsistent prefixes across limits",
+   "expect": [
+    "test_list_by_status_uses_deterministic_id_tiebreak_for_equal_timestamps"
+   ],
+   "mechanism": "direct, db tier: 120 equal-timestamp rows inserted unsorted, checked against exact id DESC order and prefixes"
   },
   {
    "id": "list_limit_ignored",

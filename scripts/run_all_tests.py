@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import zlib
@@ -220,12 +221,49 @@ def _run_command(step: TestStep) -> None:
     subprocess.run(step.command, cwd=step.cwd, env=step.env, check=True)
 
 
+_E2E_SUMMARY_PREFIX = "MAYAK_E2E_SUMMARY: "
+
+
+def _run_command_capturing_e2e_summary(step: TestStep, summary_path: Path) -> None:
+    _emit(f"running {step.name}: {' '.join(step.command)}")
+    captured: dict[str, object] | None = None
+    with subprocess.Popen(
+        step.command,
+        cwd=step.cwd,
+        env=step.env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ) as proc:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            if _E2E_SUMMARY_PREFIX in line:
+                raw = line.split(_E2E_SUMMARY_PREFIX, 1)[1].strip()
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    captured = parsed
+        returncode = proc.wait()
+    if captured is not None:
+        summary_path.write_text(json.dumps(captured, sort_keys=True), encoding="utf-8")
+    if returncode != 0:
+        raise subprocess.CalledProcessError(returncode, step.command)
+
+
 def _run_functional_step(step: TestStep) -> None:
     _ensure_functional_env()
     assert step.env is not None
     compose = _functional_compose(step.env)
+    summary_file = step.env.get("MAYAK_E2E_SUMMARY_FILE")
     try:
-        _run_command(step)
+        if summary_file:
+            _run_command_capturing_e2e_summary(step, Path(summary_file))
+        else:
+            _run_command(step)
     except subprocess.CalledProcessError:
         subprocess.run((*compose, "logs"), cwd=FUNCTIONAL_DIR, env=step.env, check=False)
         raise

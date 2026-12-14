@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
@@ -85,6 +86,51 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(session_loop, append=False)
 
 
+def _in_db_tier(rootpath: Path, nodeid: str) -> bool:
+    target = (rootpath / nodeid.split("::", 1)[0]).resolve()
+    return target == _TIER_DIR or _TIER_DIR in target.parents
+
+
+def _write_db_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    target = os.environ.get("MAYAK_DB_TEST_SUMMARY_FILE")
+    if not target:
+        return
+    rootpath = Path(terminalreporter.config.rootpath)
+    stats = terminalreporter.stats
+    passed = {
+        r.nodeid
+        for r in stats.get("passed", ())
+        if getattr(r, "when", None) == "call" and _in_db_tier(rootpath, r.nodeid)
+    }
+    failed = {
+        r.nodeid
+        for key in ("failed", "error")
+        for r in stats.get(key, ())
+        if _in_db_tier(rootpath, r.nodeid)
+    }
+    skipped = (
+        {r.nodeid for r in stats.get("skipped", ()) if _in_db_tier(rootpath, r.nodeid)}
+        - passed
+        - failed
+    )
+    deselected = max(
+        sum(
+            1
+            for item in stats.get("deselected", ())
+            if _TIER_DIR in Path(item.path).resolve().parents
+        ),
+        terminalreporter.config.stash.get(_DESELECTED_KEY, 0),
+    )
+    payload = {
+        "executed": len(passed | failed),
+        "passed": len(passed),
+        "failed": len(failed),
+        "skipped": len(skipped),
+        "deselected": deselected,
+    }
+    Path(target).write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+
+
 # Say that the db tier did not run and why, instead of letting the count shrink silently.
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     deselected = terminalreporter.config.stash.get(_DESELECTED_KEY, 0)
@@ -92,6 +138,7 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
         terminalreporter.write_line(
             f"db tier: {deselected} tests not run — POSTGRES_ENABLED=false declares no database"
         )
+    _write_db_summary(terminalreporter)
 
 
 @pytest.fixture(scope="session")

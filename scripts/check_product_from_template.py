@@ -33,7 +33,10 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 # on the diff, not a goal: bench3 found no link between this count and what an agent pays.
 # Raised to 18 800 in 1.3.7 to keep product-facing regressions for B03, A04, and
 # B04 without compressing code or dropping coverage.
-DEFAULT_LINE_LIMIT = 18_800
+# Raised to 20 000 in 1.3.8 (owner-authorized decision, same counting methodology)
+# to accommodate A1-A6 reliability fixes and their product-facing regressions on top of
+# the 18 775 v1.3.7 base (which had 25 lines of headroom).
+DEFAULT_LINE_LIMIT = 20_000
 
 PROBE_NAME = "Harbor Probe"
 PROBE_DOMAIN = "Berth bookings for a small marina — a throwaway project made to check the template."

@@ -206,6 +206,65 @@ def _stale_report(report: Path, paths: set[str]) -> str | None:
     return None
 
 
+def _declared_database(root: Path) -> str | None:
+    path = root / "docs" / "project_context.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or data.get("is_template") is True or "database" not in data:
+        return None
+    database = data["database"]
+    if not isinstance(database, str) or database not in ("postgres", "none"):
+        raise ValueError('docs/project_context.json requires database="postgres" or "none"')
+    return database
+
+
+def _has_test_files(directory: Path) -> bool:
+    return directory.is_dir() and any(directory.rglob("test_*.py"))
+
+
+def _read_json_summary(path: Path) -> dict[str, object] | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _check_database_profile_conflict(root: Path) -> tuple[str | None, bool, str, int]:
+    from scripts.validate_migrations import postgres_enabled_state
+
+    try:
+        declared_db = _declared_database(root)
+    except ValueError as exc:
+        print(f"verify: BLOCKED — {exc}", flush=True)
+        return None, False, "", 3
+    pg_enabled, pg_source = postgres_enabled_state(root)
+    if declared_db == "postgres" and not pg_enabled:
+        print(
+            'verify: database: BLOCKED (docs/project_context.json declares database="postgres", '
+            f"but PostgreSQL is disabled via {pg_source})",
+            flush=True,
+        )
+        print(
+            "verify: action: enable PostgreSQL (unset POSTGRES_ENABLED or set "
+            "POSTGRES_ENABLED=true in .env/environment), start PostgreSQL (make db-up-worktree), "
+            "and rerun make verify",
+            flush=True,
+        )
+        print(
+            f'verify: BLOCKED — declared database="postgres" conflicts with disabled PostgreSQL ({pg_source})',
+            flush=True,
+        )
+        return declared_db, pg_enabled, pg_source, 3
+    return declared_db, pg_enabled, pg_source, 0
+
+
 def _preflight_database() -> int:
     """Read-only migration and PostgreSQL preflight before full verify runs expensive stages."""
     from scripts.validate_migrations import (
@@ -220,9 +279,97 @@ def _preflight_database() -> int:
     for issue in blocking:
         for line in format_migration_issue_lines(issue):
             print(f"[validate_migrations] {line}", flush=True)
+    print(
+        "verify: not run after preflight failure: quality-gates, routes, diff-coverage, test-e2e",
+        flush=True,
+    )
     print(f"verify: preflight: FAIL ({blocking[0].rule_id})", flush=True)
     print("verify: FAIL — migration preflight", flush=True)
     return max(issue.returncode for issue in blocking) or 1
+
+
+def _report_db_tier(
+    summary_path: Path,
+    *,
+    declared_db: str | None,
+    pg_enabled: bool,
+    pg_source: str,
+) -> int:
+    summary = _read_json_summary(summary_path)
+    if summary is not None:
+        executed = int(summary.get("executed", 0))
+        skipped = int(summary.get("skipped", 0))
+        deselected = int(summary.get("deselected", 0))
+        print(
+            f"verify: tests/db: executed={executed}, skipped={skipped}, "
+            f"deselected={deselected} (source: pytest)",
+            flush=True,
+        )
+        if declared_db == "postgres" and executed == 0:
+            print(
+                f"verify: BLOCKED — tests/db executed 0 tests (skipped={skipped}, "
+                f'deselected={deselected}) while database="postgres" is required',
+                flush=True,
+            )
+            return 3
+        return 0
+    if not pg_enabled:
+        print(f"verify: tests/db: N/A (PostgreSQL disabled via {pg_source})", flush=True)
+        return 0
+    if declared_db == "postgres":
+        print(
+            "verify: tests/db: BLOCKED (no pytest execution summary from current run)",
+            flush=True,
+        )
+        print(
+            "verify: BLOCKED — tests/db produced no pytest execution summary "
+            'while database="postgres" is required',
+            flush=True,
+        )
+        return 3
+    return 0
+
+
+def _report_e2e(root: Path, summary_path: Path, *, declared_db: str | None) -> int:
+    summary = _read_json_summary(summary_path)
+    if summary is None:
+        if declared_db == "postgres" and _has_test_files(root / "tests" / "functional" / "src"):
+            print("verify: test-e2e: BLOCKED (no pytest execution summary from current E2E run)")
+            print("verify: BLOCKED — Docker E2E produced no pytest execution summary")
+            return 3
+        print("verify: test-e2e: PASS (no pytest summary reported)")
+        return 0
+    executed = int(summary.get("executed", 0))
+    skipped = int(summary.get("skipped", 0))
+    deselected = int(summary.get("deselected", 0))
+    prod_exec = int(summary.get("product_executed", 0))
+    prod_skip = int(summary.get("product_skipped", 0))
+    prod_desel = int(summary.get("product_deselected", 0))
+    exec_files = [str(item) for item in summary.get("executed_product_files", [])]
+    if executed == 0:
+        print(
+            f"verify: test-e2e: BLOCKED (executed=0, skipped={skipped}, "
+            f"deselected={deselected}; source: pytest)"
+        )
+        print("verify: BLOCKED — Docker E2E executed 0 tests")
+        return 3
+    if declared_db == "postgres" and prod_exec == 0 and (prod_skip > 0 or prod_desel > 0):
+        print(
+            f"verify: test-e2e: BLOCKED (executed={executed}, skipped={skipped}, "
+            f"deselected={deselected}; product executed=0, skipped={prod_skip}, "
+            f"deselected={prod_desel}; source: pytest)"
+        )
+        print(
+            "verify: BLOCKED — product E2E tests executed 0 tests while "
+            'database="postgres" is required'
+        )
+        return 3
+    print(
+        f"verify: test-e2e: PASS (executed={executed}, skipped={skipped}, "
+        f"deselected={deselected}; executed product files: {', '.join(exec_files) or 'none'}; "
+        "source: pytest)"
+    )
+    return 0
 
 
 def main() -> int:
@@ -281,54 +428,77 @@ def main() -> int:
             "run make gate-tests)"
         )
         return 3
-    env = os.environ | {
-        "STRICT_GENERATED": "1",
-        "STRICT_RUFF": "1",
-        "MAYAK_REQUIRE_MIGRATION_DB": "1",
-    }
+    root = Path.cwd()
+    declared_db: str | None = None
+    pg_enabled = True
+    pg_source = ""
     if not args.coverage_only:
+        declared_db, pg_enabled, pg_source, conflict_status = _check_database_profile_conflict(root)
+        if conflict_status:
+            return conflict_status
         status = _preflight_database()
         if status:
             return status
-        status = subprocess.call(("make", "--no-print-directory", "quality-gates"), env=env)
-        print(f"verify: quality-gates: {'PASS' if status == 0 else 'FAIL'}", flush=True)
+    with TemporaryDirectory(prefix="mayak-verify-") as run_dir:
+        db_summary = Path(run_dir) / "db-tests.json"
+        e2e_summary = Path(run_dir) / "e2e-tests.json"
+        env = os.environ | {
+            "STRICT_GENERATED": "1",
+            "STRICT_RUFF": "1",
+            "MAYAK_REQUIRE_MIGRATION_DB": "1",
+            "MAYAK_DB_TEST_SUMMARY_FILE": str(db_summary),
+            "MAYAK_E2E_SUMMARY_FILE": str(e2e_summary),
+        }
+        if not args.coverage_only:
+            status = subprocess.call(("make", "--no-print-directory", "quality-gates"), env=env)
+            print(f"verify: quality-gates: {'PASS' if status == 0 else 'FAIL'}", flush=True)
+            if status:
+                skipped_stages = (
+                    "routes, diff-coverage, test-e2e" if wants_e2e else "routes, diff-coverage"
+                )
+                print(f"verify: not run after failure: {skipped_stages}", flush=True)
+                print("verify: FAIL — quality gates")
+                return status
+            db_status = _report_db_tier(
+                db_summary,
+                declared_db=declared_db,
+                pg_enabled=pg_enabled,
+                pg_source=pg_source,
+            )
+            if db_status:
+                return db_status
+        status = _check_routes(report)
+        if not status:
+            if unknown_change:
+                print("verify: diff-coverage: NOT MEASURED (no committed change in scope)")
+            else:
+                status = _coverage(start, paths, report, args.uv, args.diff_cover)
         if status:
-            print("verify: FAIL — quality gates")
+            if not args.coverage_only and wants_e2e:
+                print("verify: not run after failure: test-e2e", flush=True)
+            print("verify: FAIL — host route or diff coverage")
             return status
-    status = _check_routes(report)
-    if not status:
-        if unknown_change:
-            print("verify: diff-coverage: NOT MEASURED (no committed change in scope)")
+        if args.coverage_only:
+            return 0
+        if blocker:
+            print(
+                f"verify: BLOCKED — Docker E2E was required and did not run ({blocker}); "
+                "the executed stages passed"
+            )
+            return 3
+        if wants_e2e:
+            status = subprocess.call(("make", "--no-print-directory", "test-e2e"), env=env)
+            if status:
+                print("verify: FAIL — Docker E2E")
+                return status
+            e2e_status = _report_e2e(root, e2e_summary, declared_db=declared_db)
+            if e2e_status:
+                return e2e_status
         else:
-            status = _coverage(start, paths, report, args.uv, args.diff_cover)
-    if status:
-        print("verify: FAIL — host route or diff coverage")
-        return status
-    if args.coverage_only:
-        return 0
-    if blocker:
-        print(
-            f"verify: BLOCKED — Docker E2E was required and did not run ({blocker}); "
-            "the executed stages passed"
-        )
-        return 3
-    if wants_e2e:
-        status = subprocess.call(("make", "--no-print-directory", "test-e2e"), env=env)
-        if status:
-            print("verify: FAIL — Docker E2E")
-            return status
-        core = {"test_health_api.py", "test_migration_lock.py"}
-        product = sorted(
-            path.name
-            for path in Path("tests/functional/src").glob("test_*.py")
-            if path.name not in core
-        )
-        print(f"verify: test-e2e: PASS (product test files: {', '.join(product) or 'none'})")
-    else:
-        where = " in the uncommitted paths; commits were not examined" if only_local else ""
-        print(
-            f"verify: test-e2e: N/A (no runtime, migration, container or functional test changes{where})"
-        )
+            where = " in the uncommitted paths; commits were not examined" if only_local else ""
+            print(
+                f"verify: test-e2e: N/A (no runtime, migration, container or functional test changes{where})"
+            )
     if only_local:
         print("verify: full handoff: make verify DIFF_COMPARE_BRANCH=<starting commit>")
         print("verify: PASS — project and uncommitted paths only; commits were not measured")

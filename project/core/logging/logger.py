@@ -456,6 +456,8 @@ class SemanticLogger(SemanticLoggerEventsMixin, logging.LoggerAdapter):
         # Count spans the reader can find separately from spans that were filtered.
         filtered_child_span_count = stats.get("filtered_child_span_count", 0)
         error_count = stats.get("error_count", 0)
+        if name in ("application_lifecycle", "cleanup_services") and stats.get("cleanup_failed"):
+            outcome = RequestOutcome.SERVER_ERROR
 
         summary_parts = [f"spans={child_span_count}"]
         if filtered_child_span_count:

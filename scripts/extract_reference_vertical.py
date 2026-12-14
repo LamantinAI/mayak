@@ -49,12 +49,12 @@ SAMPLE_FILES = (
 )
 SAMPLE_SHA256: dict[str, str] = {
     "project/domain/reference_task.py": "78b81dc89af353f3a12fd2d5e713b8bff4945e0acb048e2356106760dfed34a4",
-    "project/application/reference_task_service.py": "6ceb1ba2d6d4ecb2b71564a8c4004594b3b940a42778f45444b197fa3159a689",
-    "project/application/reference_task_dtos.py": "8809c5f1636faf127acc73b0b98de13fa4bb2a991310d5f577076806017366d2",
-    "project/infrastructure/persistence/reference_task_repository.py": "f0c7f2757b9ddd20dc179b1cd521677d70fdd87f4c180985dc7a03c2671b9dd2",
+    "project/application/reference_task_service.py": "71f94206663328bfdac85ec29a1290a30f20803e9471485b15e5801b77ca3158",
+    "project/application/reference_task_dtos.py": "4932adfbb23e74952e6d77465bb58761a4d7140cea7668c915fdfa25a3518b50",
+    "project/infrastructure/persistence/reference_task_repository.py": "052f70df6662aebe3d434b3bfe39150ee6226732e5be69a8ccc9590447b843cf",
     "project/infrastructure/api/endpoints/reference_tasks.py": "cf4be1ec16fa1035a351a915600ae627c0e20fa2b8e1ede45a5c851d67845ba9",
-    "tests/application/test_reference_task_vertical.py": "22be1939eec1258168c0735369186708391bf8d6e8c3f558f46de419d92e03d9",
-    "tests/db/test_reference_task_repository.py": "e742179476867ef93c2e6d498b5b109456071c26ffba8345e4da3c67de8be784",
+    "tests/application/test_reference_task_vertical.py": "b6946ea1804bc2f343cc3a1ba5e2c75bd8c4b6378eda8fa1cbc4f056a447868d",
+    "tests/db/test_reference_task_repository.py": "1c15da5bb2e391e715b7b183b2276ba85914e643502c3ff985fd7bd98cf0c0c8",
     "tests/db/test_reference_tasks_api.py": "a52e31eaf49bb24096bbac8368ade29d1261537abc6f85457dcda013c771184c",
     "tests/functional/src/test_reference_tasks_api.py": "fa54fafdc5361aedc71c7ee27c0310dfe8fc13a42aa77c3b59ea125ebe56bc5a",
 }
@@ -85,9 +85,9 @@ HISTORICAL_ADRS = frozenset({"docs/adr/ADR-010-what-the-gates-do-not-see.md"})
 # is not in it, or one in it whose bytes differ, stops the extraction. Regenerate with
 # --print-manifest after editing any of them; tests/template fails while it is stale.
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
-    "docs/mutations/reference_task.json": "e6ebcde79cf74077da1bd17b716f4c3b3711ef37a087af4c8725c80485ddcffc",
-    "scripts/check_product_from_template.py": "3a9d1e4d5a05cbffc976f8675173a42ff3916dab1cde90322e6e98954052aa46",
-    "scripts/extract_reference_vertical.py": "bf15ec18444a93ea3191b294ef3fba423204a85cb98986273b7d3acacb4755d3",
+    "docs/mutations/reference_task.json": "f7b11316a0bf2e01314778f5f609152f38e96b0bba6bba911f7df687ac67c684",
+    "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
+    "scripts/extract_reference_vertical.py": "855d42ffa59b5d4cd036fed5873b0dd331a49f94dc9aed58a9e30758665f3adb",
     "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
@@ -117,6 +117,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_validate_test_quality.py": "aec440fbfa42e237c39af516287e558982aba1639ca08569c505ed05e970cce8",
     "tests/template/test_validator_error_contract.py": "54ed48150e64b71c6c2edbbc8d10cab3d5551cefeadec405ad4f23ac8dc14324",
     "tests/template/test_verify_blocked.py": "6b7172e9d83e0d643919c178a8cca595305d6dc57a80667b28901d2fc6fe96e7",
+    "tests/template/test_verify_reliability.py": "f6278e8c4c8c6fb0ec7f8cbaa811feb081e951436c9d3e8cb218b29e87c92426",
 }
 
 SAMPLE_REVISIONS = (
@@ -341,7 +342,7 @@ CUT_SHA256: dict[str, str] = {
     "project/infrastructure/api/dependencies.py: # Returns the service built by service_registration.build_reference_services.": "59c8b1bf2616390fe6f9c20faaa98a3c7b82eb71ed00572f18061a57cf3a8324",
     "project/domain/ports.py: from datetime import datetime": "1c80ee441a56d69acae99266605441b0bb38a078dd24cafe32771d718f2b86a4",
     "project/domain/ports.py: from project.domain.reference_task import ReferenceTask": "187181b41049f2a8f9f9c630c724547e2ddd8ef9821a44e122247f96aa8f7afc",
-    "project/domain/ports.py: # Canonical data-access boundary. Verticals define one of these per aggregate.": "0b92a33017edb7b1f0b4c96337e5256015273de609378b3f22ca2b818e3b1858",
+    "project/domain/ports.py: # Canonical data-access boundary. Verticals define one of these per aggregate.": "4a181cc39d1b242ea9380bf78f719e602afd6b6cc3a3917a5feb728f42e3a05b",
     "project/infrastructure/persistence/orm_models.py: from datetime import datetime": "dceb2a5582f6c2da0537b89ae0c0c8cb4b180b7b7aeeb7e8f41c7fd697ab7f6b",
     "project/infrastructure/persistence/orm_models.py: # Alembic reads this metadata; nothing reads the ORM at runtime, because ReferenceTaskRepository speaks raw psycopg. Verticals add their own tables alongside it and delete this one with the rest of the example.": "ac37054fd19d77cc08654e55e4ba5a2938d8f7a25f6d357712e03be906060704",
     "project/infrastructure/persistence/__init__.py: # writes go through psycopg against the shared pool; reference_task_repository.py is the worked": "65e8404cb3529b13c13657d8c32f2dcf7b38c6de1ac7246f73cf93f25341ba60",

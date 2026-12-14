@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from project.domain.exceptions import ConflictError, NotFoundError, ValidationError
@@ -28,6 +28,17 @@ UNCHANGED = _Unchanged()
 
 # Enforced here, not only over HTTP: a job or a test that calls the service never meets a request model.
 MAX_LIST_LIMIT = 200
+
+
+def _next_updated_at(previous: datetime) -> datetime:
+    # Convert to UTC before bumping so non-UTC offsets, DST folds, same-microsecond clocks,
+    # and NTP rollbacks always yield a strictly greater PostgreSQL timestamptz token.
+    previous_utc = (
+        previous.astimezone(timezone.utc)
+        if previous.tzinfo is not None
+        else previous.replace(tzinfo=timezone.utc)
+    )
+    return max(datetime.now(timezone.utc), previous_utc + timedelta(microseconds=1))
 
 
 # Takes the Protocol, never the repository: scripts/validate_architecture.py fails an import of
@@ -67,9 +78,11 @@ class ReferenceTaskService:
             )
         return await self._repository.list_by_status(status, limit)
 
-    # Read-modify-write, the shape of every non-trivial update: read, stamp a new updated_at, and
-    # write on condition of the OLD one. Drop the condition and a concurrent update is lost with no
-    # failing test — ADR-007, "Read-modify-write across requests".
+    # Read-modify-write, the shape of every non-trivial update: read, stamp a strictly greater
+    # updated_at, and write on condition of the OLD one. Drop the condition and a concurrent
+    # update is lost with no failing test — ADR-007, "Read-modify-write across requests".
+    # Boundary: this token guards the read-modify-write window inside PATCH; a change committed
+    # after an older client GET and before this PATCH reads the row is outside this guarantee.
     async def update_task(
         self,
         task_id: str,
@@ -86,7 +99,7 @@ class ReferenceTaskService:
             title=current.title if isinstance(title, _Unchanged) else check_title(title),
             details=current.details if isinstance(details, _Unchanged) else check_details(details),
             status=current.status if isinstance(status, _Unchanged) else check_status(status),
-            updated_at=datetime.now(timezone.utc),
+            updated_at=_next_updated_at(current.updated_at),
         )
         stored = await self._repository.update(changed, expected_updated_at=current.updated_at)
         if stored is None:
