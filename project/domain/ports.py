@@ -58,7 +58,7 @@ class ReferenceTaskRepositoryPort(Protocol):
 
     async def get(self, task_id: str) -> ReferenceTask | None: ...
 
-    # List tasks in a given workflow status, newest first.
+    # List tasks in a given workflow status, newest first (created_at DESC, id DESC tie-break).
     async def list_by_status(self, status: str, limit: int = 50) -> list[ReferenceTask]: ...
 
     # Store a changed task, but only while the stored row is the one it was read from.

@@ -19,6 +19,7 @@ and let each row's check tell you whether your copy already has the change. Port
 
 | since | pull requests | what the batch was |
 |---|---|---|
+| 1.3.8 | reliable `make verify` PostgreSQL profile enforcement & actual pytest execution summaries (A1), atomic `prepend_trace_summary` preserving raw bytes (A2), monotonic UTC `updated_at` & deterministic `id DESC` list tie-break & PATCH contract (A3), collision-safe OpenAPI error envelope schemas (A4), cancellation- and logger-resilient bounded shutdown cleanup (A5), live LLM HTTP-200 error payload & non-assistant reply rejection + streaming note (A6) | **Porting the 1.3.8 changes** below; check renamed copies of the reference vertical in your verticals for A3. |
 | 1.3.7 | JSON dependency migration (meteorjson and a refreshed LangSmith lock), root-mismatch guard in full migration validator (A01), isolated-clone template mutation runner with separate `--record` candidate output (A02), telemetry-resilient per-attempt LLM logging (B03), class-based logging context managers with closable root-scoped exception deduplication (B04), consistent multi-root HTTP trace summary binding and incomplete-with-error rendering (A04) | **Porting the 1.3.7 changes** below; A02 is template-only (do not port when `scripts/run_mutations.py` was removed). |
 | 1.3.6 | batched pre-test E2E database cleanup with `_seed_after_truncate` hook, `[tool.coverage.report].omit` parity under subprocess coverage, historical `ADR-010` preserved verbatim on vertical extraction | **Porting the 1.3.6 changes** below; `tests/functional/conftest.py` is replaced whole when the service never changed it. |
 | 1.3.5 | `make serve` (a start command that never migrates), the release-and-rollback recipe with its opt-in previous-release check, `verify: BLOCKED` when Docker E2E cannot run, coverage of lines reached only through a subprocess | **Porting the 1.3.5 changes** below; `scripts/verify_change.py` is replaced whole when the service never changed it. |
@@ -38,6 +39,30 @@ and let each row's check tell you whether your copy already has the change. Port
 
 A pull request to the template that changes what a service inherits adds its row here, and its
 lines below, in the same pull request.
+
+## Porting the 1.3.8 changes
+
+The reference is `git -C <mayak> diff v1.3.7 v1.3.8`. No business route, database table,
+Alembic revision, `/health/ready` status policy, raw NDJSON event format, or coverage threshold
+(`60%` / `80%`) changes.
+
+| Group | Exact files to port | Conflict with product verticals | Verification after porting | Rollback |
+|---|---|---|---|---|
+| **A1 — Reliable `make verify` & honest pytest summaries** | `scripts/validate_migrations.py`, `scripts/verify_change.py`, `scripts/run_all_tests.py`, `tests/db/conftest.py`, `tests/functional/conftest.py`. Replace whole when the service did not customize them; if `tests/functional/conftest.py` carries product fixtures or `_seed_after_truncate`, port only the `pytest_terminal_summary` block at the bottom. | Low (only `tests/functional/conftest.py` if customized). | On a `database="postgres"` service, `POSTGRES_ENABLED=false make verify` exits non-zero with `verify: BLOCKED` (no `PASS`); with PG up, `make verify` prints `verify: tests/db: executed=...` and `verify: test-e2e: PASS (... source: pytest)`. | Revert the 5 files together. |
+| **A2 — Atomic `prepend_trace_summary` (CORE-02)** | `project/core/logging/trace_formatter.py`, `tests/application/test_trace_formatter_summary.py`. | None (kernel logging module). | `uv run pytest -q tests/application/test_trace_formatter_summary.py` (includes subprocess `RLIMIT_FSIZE` and raw suffix byte equality). | Revert both files. |
+| **A3 — Monotonic UTC update token, deterministic list order & PATCH contract** | In the template: the reference vertical service, DTOs, psycopg repository, and `project/domain/ports.py` (archived under `.agents/skills/add-vertical/scaffold/` in derived products). **Existing services:** the reference vertical was extracted/copied under your own vertical names — search for `updated_at=datetime.now(` and `ORDER BY created_at DESC LIMIT` across `project/` and port `_next_updated_at(...)`, `, id DESC`, and `model_dump(exclude_unset=True)` into each vertical's service/repository/DTOs. | High (must be ported by hand into each product vertical copied from the reference vertical). | Run your vertical's `tests/db/` concurrency test (same-microsecond & clock-rollback barrier) and equal-timestamp list order test. | Revert vertical changes; no DB migration rollback needed. |
+| **A4 — Collision-safe OpenAPI error envelope (CORE-03)** | `project/infrastructure/api/exception_handlers.py`, `tests/application/test_openapi_declares_the_error_envelope.py`. | Low (only if service edited custom handlers in `exception_handlers.py`). | `uv run pytest -q tests/application/test_openapi_declares_the_error_envelope.py`. | Revert both files. |
+| **A5 — Bounded, cancellation- & logger-resilient shutdown (LC-01/LC-06/CORE-15)** | `project/core/composition_root.py` (`SHUTDOWN_CLEANUP_TIMEOUT_SECONDS`, `_close_pool`, `cleanup_services`), `project/core/logging/logger.py`, `project/core/lifecycle.py`, `project/launcher/main.py`, `tests/application/test_lifecycle_and_log_rotation.py`. | Medium (`composition_root.py` / `lifecycle.py` may hold service-specific startup/cleanup hooks — merge cleanup helpers into your existing hooks). | `uv run pytest -q tests/application/test_lifecycle_and_log_rotation.py tests/application/test_launcher_shutdown.py` plus live SIGTERM check against PG. | Revert the 4 files together. |
+| **A6 — Live LLM HTTP-200 error payload & role guard (AI-01) + streaming note** | `project/infrastructure/agents/llm_service_live.py`, `tests/application/test_llm_service_retry.py`, `.agents/skills/add-vertical/SKILL.md`. | Low (preserve any service-local retry/backoff customization in `llm_service_live.py`). | `uv run pytest -q tests/application/test_llm_service_retry.py tests/application/test_llm_service.py`. | Revert both files. |
+
+Check the top-level `database` field before upgrading. Use `postgres` or `none`.
+An explicit profile applies to older services without `is_template` too. A missing
+profile remains supported for legacy projects. A malformed profile blocks verify.
+
+For shutdown monitoring, consume the worker events `application_shutdown_completed`
+and `application_shutdown_incomplete`. The launcher no longer emits the unconditional
+`application_shutdown_complete`. Failed cleanup marks the local lifecycle summary
+as `server_error`. With multiple workers, inspect each worker's events separately.
 
 ## Porting the 1.3.7 changes
 

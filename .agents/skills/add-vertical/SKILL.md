@@ -99,8 +99,11 @@ next file supplies; it formats what you changed. `make quality-gates` once the s
    the DTO is a second copy that drifts, and the verticals bench2 measured copied the one the sample
    used to carry. If the vertical has an update, copy
    `ReferenceTaskService.update_task` whole: the conditional write stops a concurrent patch erasing
-   another one, and the `UNCHANGED` sentinel lets a caller clear a nullable field instead of `None`
-   meaning both "absent" and "null" — see `docs/adr/ADR-007-autocommit-and-explicit-transactions.md`.
+   another one inside the PATCH read-modify-write window (changes committed between an older client
+   GET and the PATCH read are outside that guard unless the API takes a client version token), and
+   the `UNCHANGED` sentinel lets a caller clear a nullable field instead of `None` meaning both
+   "absent" and "null" — forward patch DTOs with `payload.model_dump(exclude_unset=True)` so
+   omitted fields stay absent. See `docs/adr/ADR-007-autocommit-and-explicit-transactions.md`.
    That token only protects the one row it is read from. A rule spanning several rows — one open
    task per title, no overlapping bookings — goes into the database, never into a check before
    the write and never under an `asyncio.Lock`: copy `uq_reference_tasks_open_title` (a partial
@@ -184,6 +187,20 @@ async def test_create_accepts_a_title_of_exactly_the_maximum_length() -> None:
 A test built from a comfortable middle value — `"a title"` — cannot see `<` silently become `<=`, or
 `>` become `>=`.
 
+**3. Real persistence on a non-empty aggregate (in `tests/db`).** Write through the API or service,
+verify the stored state with an independent DB read, and assert the repeat request's status:
+
+```python
+async def test_persist_non_empty_aggregate_and_reject_duplicate(db_pool) -> None:
+    repo = ItemRepository(db_pool)
+    first = await service.create(owner="alice", items=["alpha", "beta"])
+    async with db_pool.connection() as conn:
+        row = await (await conn.execute("SELECT items FROM items WHERE id = %s", (first.id,))).fetchone()
+    assert row == (["alpha", "beta"],)
+    with pytest.raises(ConflictError):
+        await service.create(owner="alice", items=["alpha", "beta"])
+```
+
 ## The three constraints that are enforced, not advised
 
 1. **The service key stays in the registry dict literal even when its value is `None`.**
@@ -220,7 +237,10 @@ calls a tool whether or not the messages would let a live model choose one, so t
 do what it cannot — ADR-003: `received` shows the first call carried the ids and context the tools
 need, and a reply of text with no tool call is not reported as a check that passed. A provider error
 reaches your vertical translated: `ExternalServiceError` or `UpstreamAuthenticationError`, both 502.
-See ADR-009. What neither mock nor script can settle is the turn ceiling a production loop needs:
+See ADR-009. Streaming is off in the kernel by default; if an integration enables streaming, do not
+execute side effects from partially assembled `tool_calls` dicts — reassemble the complete raw
+arguments string first, reject non-empty `invalid_tool_calls`, and validate strictly against the
+Pydantic `ToolArgs` schema (via `run_tool`) before acting. What neither mock nor script can settle is the turn ceiling a production loop needs:
 measure that against a live provider, and make the loop say it hit one — in the trace and in the
 answer it returns — because a loop that stops silently reads as a loop that finished.
 

@@ -327,10 +327,63 @@ class ErrorEnvelope(BaseModel):
     error: ErrorEnvelopeBody
 
 
+_SCHEMA_REF_PREFIX = "#/components/schemas/"
+
+
+def _rewrite_schema_refs(node: Any, name_map: dict[str, str]) -> Any:
+    if isinstance(node, dict):
+        rewritten: dict[str, Any] = {}
+        for key, value in node.items():
+            if key == "$ref" and isinstance(value, str) and value.startswith(_SCHEMA_REF_PREFIX):
+                target = value.removeprefix(_SCHEMA_REF_PREFIX)
+                rewritten[key] = f"{_SCHEMA_REF_PREFIX}{name_map.get(target, target)}"
+            else:
+                rewritten[key] = _rewrite_schema_refs(value, name_map)
+        return rewritten
+    if isinstance(node, list):
+        return [_rewrite_schema_refs(item, name_map) for item in node]
+    return node
+
+
+def _normalize_schema(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {
+            key: _normalize_schema(value)
+            for key, value in node.items()
+            if not (key == "default" and value is None)
+        }
+    if isinstance(node, list):
+        return [_normalize_schema(item) for item in node]
+    return node
+
+
+def _install_schema_without_collision(
+    components: dict[str, Any],
+    base_name: str,
+    candidate_schema: dict[str, Any],
+) -> str:
+    # Try the canonical name first, then deterministic Mayak-prefixed fallbacks.
+    # Reuse an existing component if its structure is identical so no duplicates accumulate.
+    normalized = _normalize_schema(candidate_schema)
+    candidates = [base_name, f"Mayak{base_name}"]
+    index = 2
+    while True:
+        name = candidates.pop(0) if candidates else f"Mayak{base_name}_{index}"
+        if not candidates and name.endswith(f"_{index}"):
+            index += 1
+        if name not in components:
+            components[name] = candidate_schema
+            return name
+        if _normalize_schema(components[name]) == normalized:
+            return name
+
+
 # FastAPI declares every 422 as its own HTTPValidationError, `{"detail": [...]}`, while
 # _render_validation_error answers `{"error": {...}}` — a client generated from the schema parsed
 # a body it never receives (GPT-6 Astra, 2026-09-27). The declaration is rewritten, not the answer,
 # and only FastAPI's own: a 422 a route declared itself is that route's to describe.
+# User schemas sharing ErrorEnvelope* names are never overwritten; kernel schemas fall back to
+# deterministic free names with all nested $refs updated consistently.
 def _declare_the_error_envelope(app: FastAPI) -> None:
     generate = app.openapi
 
@@ -338,15 +391,36 @@ def _declare_the_error_envelope(app: FastAPI) -> None:
         if app.openapi_schema is not None:
             return app.openapi_schema
         schema = generate()
-        envelope = ErrorEnvelope.model_json_schema(ref_template="#/components/schemas/{model}")
+        envelope = ErrorEnvelope.model_json_schema(ref_template=f"{_SCHEMA_REF_PREFIX}{{model}}")
+        defs = envelope.pop("$defs", {})
         components = schema.setdefault("components", {}).setdefault("schemas", {})
-        components.update(envelope.pop("$defs", {}), ErrorEnvelope=envelope)
-        generated = {"$ref": "#/components/schemas/HTTPValidationError"}
-        reference = {"$ref": "#/components/schemas/ErrorEnvelope"}
+        # Install leaves before parents so nested $refs point at the resolved component names.
+        ordered_sources: list[tuple[str, dict[str, Any]]] = [
+            *(
+                (name, defs[name])
+                for name in ("ErrorEnvelopeDetail", "ErrorEnvelopeBody")
+                if name in defs
+            ),
+            *(
+                (name, body)
+                for name, body in sorted(defs.items())
+                if name not in {"ErrorEnvelopeDetail", "ErrorEnvelopeBody"}
+            ),
+            ("ErrorEnvelope", envelope),
+        ]
+        name_map: dict[str, str] = {}
+        for base_name, raw_schema in ordered_sources:
+            rewritten = _rewrite_schema_refs(raw_schema, name_map)
+            name_map[base_name] = _install_schema_without_collision(
+                components, base_name, rewritten
+            )
+
+        generated = {"$ref": f"{_SCHEMA_REF_PREFIX}HTTPValidationError"}
+        reference = {"$ref": f"{_SCHEMA_REF_PREFIX}{name_map['ErrorEnvelope']}"}
         for operation in (op for path in schema.get("paths", {}).values() for op in path.values()):
             content = operation.get("responses", {}).get("422", {}).get("content", {})
             if content.get("application/json", {}).get("schema") == generated:
-                content["application/json"]["schema"] = reference
+                content["application/json"]["schema"] = dict(reference)
         return schema
 
     app.openapi = openapi  # type: ignore[method-assign]

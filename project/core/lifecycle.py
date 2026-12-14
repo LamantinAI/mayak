@@ -2,14 +2,23 @@
 # SUMMARY: Lifecycle manager for async resources initialization and shutdown.
 
 import asyncio
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
+import sys
 import time
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import AsyncGenerator, Callable
 
 from fastapi import FastAPI
 
 from project.core.config import Settings
 from project.core.logging import SemanticLogger
+
+
+def _safe_lifecycle_event(logger: SemanticLogger, event_name: str, category: str) -> None:
+    try:
+        logger.log_system_event(event_name=event_name, category=category)
+    except Exception as log_err:
+        with suppress(Exception):
+            sys.stderr.write(f"[lifecycle] logging {event_name} failed: {log_err!r}\n")
 
 
 def create_lifespan(
@@ -48,13 +57,13 @@ def create_lifespan(
             yield
         finally:
             # A cancelled startup raises CancelledError, a BaseException `except Exception`
-            # above never sees, and must still close the pool.
-            logger.log_system_event(
-                event_name="application_shutdown_initiated", category="lifecycle"
-            )
-            await cleanup_services(services)
-            logger.log_system_event(
-                event_name="application_shutdown_completed", category="lifecycle"
-            )
+            # above never sees, and must still close the pool. Logging failures must never
+            # prevent cleanup or replace the active cancellation/error.
+            _safe_lifecycle_event(logger, "application_shutdown_initiated", "lifecycle")
+            cleaned = await cleanup_services(services)
+            if cleaned:
+                _safe_lifecycle_event(logger, "application_shutdown_completed", "lifecycle")
+            else:
+                _safe_lifecycle_event(logger, "application_shutdown_incomplete", "lifecycle")
 
     return lifespan

@@ -4,7 +4,13 @@
 
 from __future__ import annotations
 
+import io
+import os
+import stat
 import sys
+import tempfile
+from contextlib import suppress
+from pathlib import Path
 from typing import Any, Iterable
 
 from project.core.logging.enums import RequestOutcome
@@ -336,15 +342,23 @@ def render_inventory_note(
     return note + " — rerun with --all to see them)"
 
 
+# Atomically prepend an LLM-friendly summary to a closed NDJSON log file.
+# Contract: callers must flush and close logging handlers first (project/launcher/main.py does
+# this after uvicorn stops). Writes to a sibling temporary file and swaps with os.replace so any
+# create/write/flush/replace error leaves the original file intact. Concurrent writers to an
+# unclosed file and sudden power loss (no parent-dir fsync) are outside this guarantee.
 def prepend_trace_summary(log_file_path: str) -> bool:
-    from pathlib import Path
-
     path = Path(log_file_path)
-    if not path.exists() or path.stat().st_size == 0:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return False
+    if st.st_size == 0:
         return False
 
-    with open(path, encoding="utf-8") as f:
-        original_lines = f.readlines()
+    original_bytes = path.read_bytes()
+    # U+0085, U+2028 and U+2029 are legal JSON string data, not NDJSON delimiters.
+    original_lines = io.StringIO(original_bytes.decode("utf-8"), newline=None).readlines()
 
     summary = format_all_traces_for_llm(original_lines)
     if summary.startswith("(no"):
@@ -354,17 +368,34 @@ def prepend_trace_summary(log_file_path: str) -> bool:
     header_lines = [
         "# ==================== TRACE SUMMARY (LLM-friendly) ====================\n",
         "#\n",
-    ]
-    for line in summary.split("\n"):
-        header_lines.append(f"# {line}\n")
-    header_lines.append("#\n")
-    header_lines.append(
+        *(f"# {line}\n" for line in summary.split("\n")),
+        "#\n",
         "# ==================== RAW NDJSON BELOW ====================\n",
-    )
+    ]
+    header_bytes = "".join(header_lines).encode("utf-8")
 
-    with open(path, "w", encoding="utf-8") as f:
-        f.writelines(header_lines)
-        f.writelines(original_lines)
+    tmp_fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        dir=path.parent,
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(tmp_fd, stat.S_IMODE(st.st_mode))
+        with os.fdopen(tmp_fd, "wb") as tmp_file:
+            tmp_fd = -1
+            tmp_file.write(header_bytes)
+            tmp_file.write(original_bytes)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_fd != -1:
+            with suppress(OSError):
+                os.close(tmp_fd)
+        with suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
 
     return True
 

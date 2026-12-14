@@ -1,6 +1,10 @@
 # FILE: project/core/composition_root.py
 # SUMMARY: Composition Root that creates and links all dependencies, creating adapters and injecting them into Core services for FastAPI application.
 
+import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+import sys
 from typing import Any, Dict
 from urllib.parse import urlsplit
 
@@ -9,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from psycopg_pool import AsyncConnectionPool
 
 from project.core.config import APP_VERSION, GUARDS_RELAXED_BY_DEBUG, Settings, get_settings
-from project.core.logging import get_logger
+from project.core.logging import get_logger, increment_span_stat
 from project.core.service_registration import build_reference_services
 from project.domain.exceptions import ProjectError
 from project.infrastructure.agents.llm_service import LLMService
@@ -214,33 +218,110 @@ class CompositionRoot:
                 raise ProjectError(error_message) from e
 
 
-async def cleanup_services(services: Dict[str, Any]) -> None:
-    logger = get_logger(__name__)
+# Bounded shutdown budget for closing async dependencies.
+# psycopg_pool.AsyncConnectionPool.close() defaults to timeout=5.0s; 10.0s gives active
+# connections room to drain while staying inside Uvicorn's 30s graceful shutdown and Docker's 45s
+# stop_grace_period.
+SHUTDOWN_CLEANUP_TIMEOUT_SECONDS = 10.0
 
-    with logger.span(
-        "cleanup_services",
-        input_params={"service_count": len(services)},
-    ) as span_ctx:
-        errors: list[tuple[str, Exception]] = []
 
-        # Close the shared database pool last.
-        if "db_pool" in services and services["db_pool"]:
+class _NullSpan:
+    def __init__(self) -> None:
+        self.output: dict[str, Any] = {}
+
+
+@contextmanager
+def _safe_cleanup_span(logger: Any, service_count: int) -> Iterator[Any]:
+    span_cm: Any = None
+    span_ctx: Any = _NullSpan()
+    try:
+        span_cm = logger.span("cleanup_services", input_params={"service_count": service_count})
+        span_ctx = span_cm.__enter__()
+    except Exception as log_err:
+        span_cm = None
+        with suppress(Exception):
+            sys.stderr.write(f"[cleanup] failed to enter cleanup span: {log_err!r}\n")
+    try:
+        yield span_ctx
+    finally:
+        if span_cm is not None:
             try:
-                await services["db_pool"].close()
-            except Exception as e:
-                errors.append(("db_pool", e))
-                logger.log_error(
-                    error_type="cleanup_pool_failed",
-                    message="Failed to close database pool",
-                    exception=e,
-                )
+                span_cm.__exit__(None, None, None)
+            except Exception as log_err:
+                with suppress(Exception):
+                    sys.stderr.write(f"[cleanup] failed to exit cleanup span: {log_err!r}\n")
 
-        if errors:
+
+async def _close_pool(
+    pool: AsyncConnectionPool, timeout: float
+) -> tuple[Exception | None, asyncio.CancelledError | None]:
+    # asyncio.wait leaves the child alone on caller cancellation and never
+    # propagates a child cancellation into the caller.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+
+    async def close() -> None:
+        await pool.close()
+
+    task = asyncio.create_task(close())
+    interrupted = None
+    while not task.done():
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            task.cancel()
+            task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+            try:
+                await asyncio.wait({task}, timeout=0.05)
+            except asyncio.CancelledError as exc:
+                interrupted = interrupted or exc
+            return TimeoutError(
+                f"Database pool close exceeded {timeout:.2f}s shutdown budget"
+            ), interrupted
+        try:
+            await asyncio.wait({task}, timeout=remaining)
+        except asyncio.CancelledError as exc:
+            interrupted = interrupted or exc
+    if task.cancelled():
+        return RuntimeError("Database pool close cancelled internally"), interrupted
+    try:
+        task.result()
+    except Exception as error:
+        return error, interrupted
+    return None, interrupted
+
+
+async def cleanup_services(services: Dict[str, Any], *, timeout: float | None = None) -> bool:
+    logger = get_logger(__name__)
+    budget = SHUTDOWN_CLEANUP_TIMEOUT_SECONDS if timeout is None else timeout
+    error = interrupted = None
+    with _safe_cleanup_span(logger, len(services)) as span_ctx:
+        pool = services.get("db_pool")
+        if pool:
+            error, interrupted = await _close_pool(pool, budget)
+        if error is not None:
+            increment_span_stat("error_count")
+            increment_span_stat("cleanup_failed")
             span_ctx.output = {
                 "status": "partial_failure",
-                "error_count": len(errors),
-                "failed_steps": [name for name, _ in errors],
+                "error_count": 1,
+                "failed_steps": ["db_pool"],
             }
         else:
-            logger.log_system_event(event_name="services_cleaned_up", category="cleanup")
             span_ctx.output = {"status": "cleaned"}
+        try:
+            if error is not None:
+                logger.log_error(
+                    error_type="cleanup_pool_timed_out"
+                    if isinstance(error, TimeoutError)
+                    else "cleanup_pool_failed",
+                    message="Failed to close database pool",
+                    exception=error,
+                )
+            else:
+                logger.log_system_event(event_name="services_cleaned_up", category="cleanup")
+        except Exception as log_err:
+            with suppress(Exception):
+                sys.stderr.write(f"[cleanup] could not log cleanup result: {log_err!r}\n")
+    if interrupted is not None:
+        raise interrupted
+    return error is None

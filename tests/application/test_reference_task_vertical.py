@@ -9,12 +9,17 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import String, Table
 
-from project.application.reference_task_dtos import ReferenceTaskResponse
+from project.application.reference_task_dtos import (
+    ReferenceTaskResponse,
+    ReferenceTaskUpdateRequest,
+)
 from project.application.reference_task_service import MAX_LIST_LIMIT, ReferenceTaskService
 from project.domain.exceptions import ValidationError
 from project.domain.ports import ReferenceTaskRepositoryPort
@@ -196,3 +201,54 @@ def test_reference_task_dates_do_not_depend_on_the_database_timezone() -> None:
         ReferenceTaskResponse.from_domain(row).model_dump_json()
         == ReferenceTaskResponse.from_domain(_STORED).model_dump_json()
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("previous", "clock_shift_us"),
+    [
+        (datetime(2026, 9, 1, 12, 0, 0, tzinfo=timezone.utc), 0),
+        (datetime(2026, 9, 1, 12, 0, 0, tzinfo=timezone.utc), -1000),
+        (datetime(2026, 9, 1, 12, 0, 0, tzinfo=timezone.utc), 1000),
+        (datetime(2026, 9, 1, 15, 0, 0, tzinfo=timezone(timedelta(hours=3))), 0),
+        (datetime(2026, 10, 25, 2, 30, 0, tzinfo=ZoneInfo("Europe/Berlin"), fold=0), -500),
+        (datetime(2026, 10, 25, 2, 30, 0, tzinfo=ZoneInfo("Europe/Berlin"), fold=1), 0),
+    ],
+)
+async def test_update_timestamp_strictly_advances_in_utc_across_clock_shifts_and_tz(
+    previous: datetime, clock_shift_us: int
+) -> None:
+    import project.application.reference_task_service as service_mod
+
+    stored = replace(_STORED, updated_at=previous)
+    port = _Port(stored)
+    frozen_utc = previous.astimezone(timezone.utc) + timedelta(microseconds=clock_shift_us)
+
+    class _FrozenClock:
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return frozen_utc if tz is None else frozen_utc.astimezone(tz)
+
+    with patch.object(service_mod, "datetime", _FrozenClock):
+        updated = await _service(port).update_task(stored.id, details="next")
+
+    assert updated.updated_at.tzinfo == timezone.utc
+    assert updated.updated_at > previous.astimezone(timezone.utc)
+
+
+@pytest.mark.unit
+def test_update_dto_exclude_unset_preserves_patch_semantics() -> None:
+    assert ReferenceTaskUpdateRequest(title="Only title").model_dump(exclude_unset=True) == {
+        "title": "Only title"
+    }
+    assert ReferenceTaskUpdateRequest(details=None).model_dump(exclude_unset=True) == {
+        "details": None
+    }
+    assert ReferenceTaskUpdateRequest(details="new").model_dump(exclude_unset=True) == {
+        "details": "new"
+    }
+    assert ReferenceTaskUpdateRequest().model_dump(exclude_unset=True) == {}
+    assert ReferenceTaskUpdateRequest(title=None, status=None).model_dump(exclude_unset=True) == {
+        "title": None,
+        "status": None,
+    }

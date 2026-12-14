@@ -9,7 +9,7 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from langchain_core.messages import BaseMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 from tenacity import (
     AsyncRetrying,
     RetryCallState,
@@ -83,6 +83,20 @@ def _extract_response_telemetry(response: BaseMessage, completion_text: str) -> 
         "response_chars": len(completion_text),
         "finish_reason": finish_reason,
     }
+
+
+def _is_provider_error_payload_value_error(error: ValueError) -> bool:
+    # langchain_openai raises ValueError(response_dict.get("error")) on HTTP 200 {"error": ...}.
+    # Standard JSON error objects pass a dict directly to ValueError (independent of private helper
+    # names); keep the _create_chat_result check only for string {"error": "..."} payloads so
+    # local/SDK client-input ValueError(msg) bugs stay untranslated.
+    tb = error.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    if tb is None or not tb.tb_frame.f_globals.get("__name__", "").startswith("langchain_openai."):
+        return False
+    payload = error.args[0] if len(error.args) == 1 else None
+    return isinstance(payload, dict) or tb.tb_frame.f_code.co_name == "_create_chat_result"
 
 
 def _wait_after_retry_header(retry_state: RetryCallState) -> float:
@@ -249,6 +263,20 @@ class LLMServiceLiveMixin:
                             raise ExternalServiceError(
                                 "LLM provider returned an invalid reply"
                             ) from error
+                        except ValueError as error:
+                            if not _is_provider_error_payload_value_error(error):
+                                raise
+                            call_kwargs["error"] = "provider_error_payload"
+                            raise ExternalServiceError(
+                                "LLM provider returned an error payload"
+                            ) from error
+                        if not isinstance(response, AIMessage):
+                            call_kwargs["error"] = (
+                                f"unexpected_message_type:{type(response).__name__}"
+                            )
+                            raise ExternalServiceError(
+                                "LLM provider returned an unexpected response message type"
+                            )
                         call_success = True
                         with suppress(Exception):
                             completion_text = str(getattr(response, "content", ""))

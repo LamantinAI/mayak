@@ -19,7 +19,9 @@ class ReferenceTaskCreateRequest(CoreModel):
 
 
 # A patch: an absent field keeps its stored value. The endpoint tells absent from an explicit null
-# with model_fields_set, since both arrive here as None.
+# with model_fields_set, since both arrive here as None. When forwarding this DTO to another
+# boundary or HTTP client, serialize with `payload.model_dump(exclude_unset=True)` so omitted
+# fields are not turned into explicit nulls.
 class ReferenceTaskUpdateRequest(CoreModel):
     title: str | None = None
     details: str | None = None
