@@ -617,3 +617,18 @@ def test_local_only_cleanup_distinguishes_daemon_loss(
     errors = run_mutations._cleanup_clone(root, clone, {}, online_at_start)
     assert bool(errors) == online_at_start
     assert not root.exists()
+
+
+def test_cleanup_targets_the_actual_functional_project() -> None:
+    root = run_mutations.ROOT_DIR
+    observed = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "from scripts.run_all_tests import functional_compose_project; print(functional_compose_project())",
+        ],
+        env=run_mutations._clone_env(root),
+        cwd=root,
+        text=True,
+    )
+    assert observed.strip() == run_mutations._clone_compose_projects(root)[1]

@@ -37,7 +37,7 @@ COVERAGE_FLOOR_PERCENT = 60
 
 
 # Compose otherwise names every checkout's stack 'functional'; teardown can remove another's.
-_RUN = os.environ.get("GITHUB_RUN_ID") or secrets.token_hex(6)
+_RUN = os.environ.get("MAYAK_E2E_RUN_ID") or os.environ.get("GITHUB_RUN_ID") or secrets.token_hex(6)
 
 
 def functional_compose_project() -> str:
