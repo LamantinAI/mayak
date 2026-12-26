@@ -197,6 +197,16 @@ class TestCoverageReportMustBeFresh:
         monkeypatch.chdir(repo)
         if report_age is not None:
             (repo / "coverage.xml").write_text("<coverage/>", encoding="utf-8")
+            import json
+
+            (repo / "coverage.proof").write_text(
+                json.dumps(
+                    {
+                        "digest": verify_change.coverage_fingerprint(Path("coverage.xml")),
+                        "calls": [],
+                    }
+                )
+            )
             changed = (repo / "project/service.py").stat().st_mtime
             os.utime(repo / "coverage.xml", (changed + report_age, changed + report_age))
         monkeypatch.setattr(
