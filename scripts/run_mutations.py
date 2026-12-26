@@ -448,6 +448,8 @@ def _create_isolated_clone(source: Path, head: str) -> tuple[Path, Path]:
                 "-c",
                 "protocol.file.allow=always",
                 "fetch",
+                # A shallow source can return success but reject HEAD in a new destination.
+                "--update-shallow",
                 "--no-tags",
                 "--quiet",
                 str(source),
