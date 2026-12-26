@@ -430,18 +430,9 @@ def _is_depends_call(node: ast.AST | None) -> bool:
 # Return the shared remediation playbook for a stable endpoint-wiring rule ID.
 # Returns: Remediation metadata or None when the rule is unknown.
 def get_endpoint_rule_playbook(rule_id: str) -> dict[str, object] | None:
-    playbook = _ENDPOINT_RULE_PLAYBOOKS.get(rule_id)
-    if playbook is None:
-        return None
-    return {
-        "meaning": playbook["meaning"],
-        "suggested_fix": playbook["suggested_fix"],
-        "read_first": list(playbook["read_first"]),
-        "smallest_command_to_rerun": playbook["smallest_command_to_rerun"],
-        "likely_fix_shape": playbook["likely_fix_shape"],
-        "next_checks": list(playbook["next_checks"]),
-        "stop_widening_condition": playbook["stop_widening_condition"],
-    }
+    from copy import deepcopy
+
+    return deepcopy(_ENDPOINT_RULE_PLAYBOOKS.get(rule_id))
 
 
 # Convert an endpoint-wiring issue into a JSON-serializable remediation payload.

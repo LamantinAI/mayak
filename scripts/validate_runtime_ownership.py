@@ -73,17 +73,9 @@ class RuntimeOwnershipIssue:
 
 
 def get_runtime_ownership_rule_playbook(rule_id: str) -> dict[str, object] | None:
-    playbook = _RUNTIME_OWNERSHIP_RULE_PLAYBOOKS.get(rule_id)
-    if playbook is None:
-        return None
-    return {
-        "meaning": playbook["meaning"],
-        "read_first": list(playbook["read_first"]),
-        "smallest_command_to_rerun": playbook["smallest_command_to_rerun"],
-        "likely_fix_shape": playbook["likely_fix_shape"],
-        "next_checks": list(playbook["next_checks"]),
-        "stop_widening_condition": playbook["stop_widening_condition"],
-    }
+    from copy import deepcopy
+
+    return deepcopy(_RUNTIME_OWNERSHIP_RULE_PLAYBOOKS.get(rule_id))
 
 
 # Convert a RuntimeOwnershipIssue into a stable JSON-serializable payload, routing suggested_fix/read_first/next_commands/stop_widening_condition through the shared rule playbook instead of the previous inline main() dict literal that dropped read_first, next_commands, and stop_widening_condition entirely.

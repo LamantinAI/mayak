@@ -153,18 +153,9 @@ def get_layer_rules() -> dict[str, dict[str, object]]:
 # Return the shared remediation playbook for a runtime architecture rule ID.
 # Returns: Remediation metadata or None when the rule is unknown.
 def get_architecture_rule_playbook(rule_id: str) -> dict[str, object] | None:
-    playbook = _ARCHITECTURE_RULE_PLAYBOOKS.get(rule_id)
-    if playbook is None:
-        return None
-    return {
-        "meaning": playbook["meaning"],
-        "suggested_fix": playbook["suggested_fix"],
-        "read_first": list(playbook["read_first"]),
-        "smallest_command_to_rerun": playbook["smallest_command_to_rerun"],
-        "likely_fix_shape": playbook["likely_fix_shape"],
-        "next_checks": list(playbook["next_checks"]),
-        "stop_widening_condition": playbook["stop_widening_condition"],
-    }
+    from copy import deepcopy
+
+    return deepcopy(_ARCHITECTURE_RULE_PLAYBOOKS.get(rule_id))
 
 
 # Structured representation of a single architecture boundary violation.
