@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import os
 import subprocess
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -147,18 +148,10 @@ def get_secrets_rule_playbook(rule_id: str) -> dict[str, object] | None:
 
 
 # List the repository's tracked files, so untracked scratch work is never scanned.
-# Returns: Repo-relative paths, empty when git is unavailable.
+# Git quotes non-ASCII names in line mode. Inventory errors must fail the gate.
 def _tracked_files(root_dir: Path) -> list[str]:
-    try:
-        completed = subprocess.run(
-            ["git", "-C", str(root_dir), "ls-files"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return []
-    return [line for line in completed.stdout.splitlines() if line]
+    raw = subprocess.check_output(["git", "-C", str(root_dir), "ls-files", "-z"])
+    return [os.fsdecode(name) for name in raw.split(b"\0") if name]
 
 
 # Report whether the marker clears this match, on the line itself or the one just above.

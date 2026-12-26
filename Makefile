@@ -5,19 +5,8 @@ UV := $(shell command -v uv 2>/dev/null || echo /opt/homebrew/bin/uv)
 
 PYTHON_SOURCES = project tests validation_support scripts
 
-# What mypy checks: every source root, every test suite, and alembic. Two entries are not
-# directories. tests/functional is a second import root (pytest runs it with its own rootdir) and
-# the one suite no local gate executes — `make test` skips it and `make test-e2e` needs Docker;
-# type errors there used to surface twenty minutes into an e2e run. tests/conftest.py is listed so
-# that reaching it does not depend on an import existing: mypy does follow it in from
-# tests/application, which imports it, but not from tests/infrastructure, which does not —
-# measured both ways. A project that drops the tests/application imports would otherwise stop
-# checking its own fixtures without noticing.
-#
-# Running a test does not check an annotation. `adapter: SomePort = _Fake()` is an assertion no
-# interpreter evaluates and no Protocol enforces at runtime, so a fake whose signature had drifted
-# from LLMPort kept a green test that proved nothing.
-MYPY_TARGETS = project scripts validation_support alembic tests/functional tests/application tests/infrastructure tests/integration tests/db tests/support tests/conftest.py $(wildcard tests/template)
+# tests/functional has its own import root in mypy_path. Discover all new suites like pytest.
+MYPY_TARGETS = $(PYTHON_SOURCES) alembic
 
 # Does this project use a relational store? Asked through the same reader the migration gate
 # uses (scripts/validate_migrations.py::postgres_is_enabled), so there is one implementation of

@@ -66,9 +66,11 @@ def validate_python_source(path: Path) -> list[ValidationIssue]:
         )
 
     header = _read_file_header_block(source.splitlines())
-    if not any(line.startswith("FILE:") for line in header):
+    if not any(
+        line.startswith("FILE:") and Path(line[5:].strip()).name == path.name for line in header
+    ):
         issues.append(ValidationIssue(path=path, line=1, message="Missing '# FILE:' tag"))
-    if not any(line.startswith("SUMMARY:") for line in header):
+    if not any(line.startswith("SUMMARY:") and line[8:].strip() for line in header):
         issues.append(ValidationIssue(path=path, line=1, message="Missing file '# SUMMARY:' tag"))
     return issues
 

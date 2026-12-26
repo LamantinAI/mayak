@@ -91,7 +91,7 @@ LIVE_REFERENCES = (
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "f7b11316a0bf2e01314778f5f609152f38e96b0bba6bba911f7df687ac67c684",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "5ed913871d4037610d9a3aa8ad7c376f25712760c824f959a184ad8b7ca22276",
+    "scripts/extract_reference_vertical.py": "e2f9ecb59146ac26934e35cbfd7953a93bb953051d1758c2406cb816da5b1eb3",
     "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
@@ -99,10 +99,10 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_doctor_ai_context.py": "0b5888edd08358fa77147667a6f5f2ebc93942e805ef2f25a8122d7d7c467a4d",
     "tests/template/test_extract_reference_vertical.py": "4cf5059298074fb657eeb7ab2254452c87baebf7adb0bf9f6b7c495d94029cb4",
     "tests/template/test_functional_cleanup.py": "b5a584623d25e38ba207efea37351ca510b576c381393b6ff6fbdb7508a8af54",
-    "tests/template/test_gate_boundaries.py": "5c6d0ed9062c0dccc86fb9d0d49716996aa32d0460e98afe9de1bedc6e1a281a",
+    "tests/template/test_gate_boundaries.py": "7cba2048452da3c458ae37099e8fd44a6db965b8d4a5e32988bba5b13afd8242",
     "tests/template/test_gate_recipes.py": "12f538fddb03c38fcae5a98517411832939c7f3ae3877c0c15958bd8af4829ba",
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
-    "tests/template/test_previous_release_recipe.py": "444cfef2e665dca1746caed36b181a48985e531f5fc06b6b2fd54e9bb7daf5f5",
+    "tests/template/test_previous_release_recipe.py": "26e55c88e48f7c5348cba772523a8cfa03a89a8492e5ccd6b6fad87aa1c92623",
     "tests/template/test_product_line_count.py": "81c2fe58d852aa1fd3187c8ba13d4d864ba16d5493b80f1173967e3557ef69b0",
     "tests/template/test_run_all_tests.py": "d6de51619ee8f7e9b259392f702ef2b8eabddcd5078ee76f7c94b1dbfac34254",
     "tests/template/test_run_mutations.py": "b1c1b62427fd85ac8841dfc70aee0a050b8af974dafddb26996ee27d5a50c27a",
@@ -863,7 +863,7 @@ def apply_plan(root: Path, plan: Plan, *, stage: bool = True) -> list[str]:
     # copy's stale: measured on 2026-09-24.
     env = hermetic_env()
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root), env.get("PYTHONPATH")]))
-    steps = (
+    steps: tuple[list[str], ...] = (
         [
             sys.executable,
             "-m",

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -360,6 +361,6 @@ def test_failed_push_only_removes_owned_resources(
     monkeypatch.setattr(sys.modules[__name__], "_docker", fake)
     monkeypatch.setattr(sys.modules[__name__], "_require_docker", lambda: None)
     with pytest.raises(AssertionError, match="push failed"):
-        next(releases.__wrapped__(tmp_path_factory))
+        next(inspect.unwrap(releases)(tmp_path_factory))
     assert [a[-1] for a in calls if a[0] == "rm"] == ["mine"]
     assert any(a[:2] == ("image", "rm") and a[-1].endswith(":candidate") for a in calls)

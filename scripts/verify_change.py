@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+from typing import TypedDict, cast
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from xml.etree import ElementTree
@@ -226,14 +227,37 @@ def _has_test_files(directory: Path) -> bool:
     return directory.is_dir() and any(directory.rglob("test_*.py"))
 
 
-def _read_json_summary(path: Path) -> dict[str, object] | None:
+class _Summary(TypedDict, total=False):
+    passed: int
+    failed: int
+    skipped: int
+    executed: int
+    deselected: int
+    product_executed: int
+    product_skipped: int
+    product_deselected: int
+    executed_product_files: list[str]
+
+
+def _read_json_summary(path: Path) -> _Summary | None:
     if not path.is_file():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    files = data.get("executed_product_files", [])
+    if not isinstance(files, list) or not all(isinstance(item, str) for item in files):
+        return None
+    if any(
+        type(data.get(k, 0)) is not int or data.get(k, 0) < 0
+        for k in _Summary.__annotations__
+        if k != "executed_product_files"
+    ):
+        return None
+    return cast(_Summary, data)
 
 
 def _check_database_profile_conflict(root: Path) -> tuple[str | None, bool, str, int]:

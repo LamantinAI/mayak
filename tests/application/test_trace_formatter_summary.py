@@ -160,6 +160,8 @@ class TestPrependTraceSummarySafety:
             "except OSError as exc:\n"
             "    print(f'ERRNO={exc.errno}')\n"
             "    sys.exit(0)\n"
+            "finally:\n"
+            "    resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))\n"
             "sys.exit(1)\n"
         )
         proc = subprocess.run(

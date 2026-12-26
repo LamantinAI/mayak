@@ -552,7 +552,9 @@ def _validate_integrations(integrations: dict[str, object]) -> list[ProjectConte
         if not isinstance(entry, dict):
             continue
         entry_type = entry.get("type")
-        if entry_type is not None and entry_type not in VALID_INTEGRATION_TYPES:
+        if "type" in entry and (
+            not isinstance(entry_type, str) or entry_type not in VALID_INTEGRATION_TYPES
+        ):
             issues.append(
                 _pc(
                     "project_context.invalid_integration_type",
@@ -571,7 +573,7 @@ def collect_project_context_issues(root_dir: Path) -> list[ProjectContextIssue]:
             _pc(
                 "project_context.invalid_json",
                 "file",
-                "docs/project_context.json does not exist. Run: uv run python init_project_context.py",
+                "docs/project_context.json does not exist. Restore it from version control, then run make doctor",
             )
         ]
     try:

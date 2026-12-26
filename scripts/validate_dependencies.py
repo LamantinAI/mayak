@@ -25,7 +25,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 RUNTIME_PACKAGE = "project"
 
 # Top-level modules that live in this repository rather than in a distribution.
-FIRST_PARTY_ROOTS = frozenset({"project", "validation_support", "scripts", "tests", "alembic"})
+FIRST_PARTY_ROOTS = frozenset({"project"})
 
 _DEPENDENCIES_RULE_PLAYBOOKS: dict[str, dict[str, object]] = {
     "dependencies.undeclared_import": {
@@ -121,7 +121,7 @@ def normalize_distribution_name(name: str) -> str:
 # "uvicorn[standard]==0.40.0" as array delimiters and silently truncated the declared set to six
 # entries, and it knew nothing about [dependency-groups] until the duplicate `test` extra was
 # removed. With the floor at 3.13 tomllib is stdlib, and a real parser cannot make either mistake.
-def _requirement_strings(pyproject_text: str) -> list[str]:
+def _requirement_strings(pyproject_text: str, runtime: bool = False) -> list[str]:
     document = tomllib.loads(pyproject_text)
     requirements: list[str] = []
 
@@ -129,6 +129,9 @@ def _requirement_strings(pyproject_text: str) -> list[str]:
     requirements.extend(
         item for item in project_table.get("dependencies", []) if isinstance(item, str)
     )
+
+    if runtime:
+        return requirements
 
     # Both remaining tables map a name to an array of requirements. A group entry
     # may also be a table such as {include-group = "dev"}, which names no distribution — hence the
@@ -147,8 +150,8 @@ def _requirement_strings(pyproject_text: str) -> list[str]:
 # repo_root: Repository root containing pyproject.toml.
 # Returns: Normalized names from [project].dependencies, optional-dependencies and
 # dependency-groups.
-def declared_distributions(repo_root: Path) -> set[str]:
-    raw = _requirement_strings((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+def declared_distributions(repo_root: Path, *, runtime: bool = False) -> set[str]:
+    raw = _requirement_strings((repo_root / "pyproject.toml").read_text(encoding="utf-8"), runtime)
 
     names: set[str] = set()
     for requirement in raw:
@@ -215,7 +218,7 @@ def collect_dependency_issues(repo_root: Path) -> list[DependencyIssue]:
     if not runtime_dir.is_dir():
         return []
 
-    declared = declared_distributions(repo_root)
+    declared = declared_distributions(repo_root, runtime=True)
     provided_by = packages_distributions()
     stdlib = sys.stdlib_module_names
 
