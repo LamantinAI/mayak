@@ -97,7 +97,9 @@ def coverage_fingerprint(report: Path | None = None) -> str:
         *sorted(Path("project").rglob("*.py")),
         *sorted(Path("tests").rglob("*.py")),
     ]:
-        digest.update(str(path).encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+        digest.update(
+            str(path.resolve()).encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest()
+        )
     return digest.hexdigest()
 
 

@@ -91,7 +91,7 @@ LIVE_REFERENCES = (
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "8294337419db47053dc8584f33c08a6a8f72da63bd7b69a7ccddb25185ee7f22",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "385774d618d48750e6a4d2aff22b2a55ab0c803a7713b41155cfbf7e4e1ee3f6",
+    "scripts/extract_reference_vertical.py": "4c78b10e7adb8582849087d6a89109e180fe4fe7bc4611dcf231c9b5f36bfaa7",
     "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
     "tests/template/test_agent_onboarding.py": "1f3b2bd5e4942b20b539332536e257f600eb5f6f68bd99511b6ae60d9251f701",
     "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
@@ -123,7 +123,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_validate_secrets.py": "3ffd5e701066ac6f47fea7e2fa560c2a80a0adb651bec0a18489db335f0c2674",
     "tests/template/test_validate_test_quality.py": "aec440fbfa42e237c39af516287e558982aba1639ca08569c505ed05e970cce8",
     "tests/template/test_validator_error_contract.py": "54ed48150e64b71c6c2edbbc8d10cab3d5551cefeadec405ad4f23ac8dc14324",
-    "tests/template/test_verify_blocked.py": "83771826f047a138467ab00ab35334eed7db4c899680c1a2a7dd47d7dac6d3b0",
+    "tests/template/test_verify_blocked.py": "0c0c116957b3c7ee851f29b9b060fe64f838c9f3d21878637c4a0414372d3cc2",
     "tests/template/test_verify_reliability.py": "0cf78fd1ef2ec80d265062f1dda0bb3ee45155b05a673373fd5659b9c14dbb2a",
 }
 
