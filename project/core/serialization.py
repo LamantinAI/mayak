@@ -2,18 +2,12 @@
 # SUMMARY: High-performance serialization utilities using meteorjson for structured data handling.
 
 import dataclasses
-import reprlib
+from collections.abc import Callable
 from enum import Enum
 from typing import Any, Optional, Set
 
-import meteorjson
 
 # ==================== CONFIGURATION ====================
-
-# Used for fallback serialization.
-_REPR = reprlib.Repr()
-_REPR.maxstring = 2000
-_REPR.maxother = 2000
 
 REDACT_KEYS = {
     "password",
@@ -69,20 +63,30 @@ def _redact_key(k: str) -> bool:
     return any(s in lk for s in REDACT_KEYS)
 
 
-def safe_serialize(obj: Any, _depth: int = 0, _seen: Optional[Set[int]] = None) -> Any:
+def safe_serialize(
+    obj: Any,
+    _depth: int = 0,
+    _seen: Optional[Set[int]] = None,
+    scrub: Callable[[str], str] | None = None,
+) -> Any:
     if _seen is None:
         _seen = set()
 
     # Prevent infinite recursion and limit depth
     if _depth > MAX_DEPTH or id(obj) in _seen:
-        return _REPR.repr(obj)
+        return "[unavailable]"
 
     _seen.add(id(obj))
 
     try:
-        # Handle dataclass serialization with meteorjson optimization.
+        # Apply the same redaction to nested dataclass fields.
         if dataclasses.is_dataclass(obj):
-            return safe_serialize(dataclasses.asdict(obj), _depth + 1, _seen)  # type: ignore
+            return safe_serialize(
+                {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj)},
+                _depth + 1,
+                _seen,
+                scrub,
+            )
 
         # Handle dictionary serialization with redaction and size limits.
         if isinstance(obj, dict):
@@ -92,13 +96,13 @@ def safe_serialize(obj: Any, _depth: int = 0, _seen: Optional[Set[int]] = None) 
                 if isinstance(k, str) and _redact_key(k):
                     out[k] = "***REDACTED***"
                 else:
-                    out[k] = safe_serialize(v, _depth + 1, _seen)
+                    out[k] = safe_serialize(v, _depth + 1, _seen, scrub)
             return out
 
         # Handle iterable serialization with size limits.
         if isinstance(obj, (list, tuple, set)):
             limited_obj = list(obj)[:MAX_COLLECTION_SIZE]  # Limit collection size
-            return [safe_serialize(x, _depth + 1, _seen) for x in limited_obj]
+            return [safe_serialize(x, _depth + 1, _seen, scrub) for x in limited_obj]
 
         # Handle enum serialization.
         if isinstance(obj, Enum):
@@ -106,6 +110,8 @@ def safe_serialize(obj: Any, _depth: int = 0, _seen: Optional[Set[int]] = None) 
 
         # Handle string truncation for large payloads.
         if isinstance(obj, str):
+            if scrub:
+                obj = scrub(obj)
             if len(obj) > MAX_STRING_LENGTH:
                 return obj[:MAX_STRING_LENGTH] + "... [TRUNCATED]"
             return obj
@@ -114,17 +120,8 @@ def safe_serialize(obj: Any, _depth: int = 0, _seen: Optional[Set[int]] = None) 
         if obj is None or isinstance(obj, (bool, int, float)):
             return obj
 
-        # Handle generic object serialization with meteorjson fallback.
-        try:
-            # Try meteorjson serialization first for performance
-            meteorjson.dumps(obj)
-            return obj
-        except (TypeError, ValueError):
-            # Fallback to repr for non-serializable objects
-            return _REPR.repr(obj)
-
-    except Exception:
-        # Fallback to safe repr on serialization error.
-        return _REPR.repr(obj)
+        return "[unavailable]"
+    except (TypeError, ValueError, RecursionError):
+        return "[unavailable]"
     finally:
         _seen.discard(id(obj))

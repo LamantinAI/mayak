@@ -1,6 +1,7 @@
 # FILE: tests/application/test_logging_redaction.py
 # SUMMARY: Unit tests for safe logging summary helpers.
 
+from pathlib import Path
 import pytest
 
 from project.core.logging.redaction import (
@@ -88,3 +89,39 @@ class TestRedactTraceback:
         tb = 'File "app.py", line 10, in process\n    return data["key"]\nKeyError: "key"\n'
         result = redact_traceback(tb)
         assert result == tb
+
+
+def test_handler_outputs_and_failed_write_keep_secrets_private(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    log = tmp_path / "out.ndjson"
+    script = """
+import logging,sys
+from unittest.mock import patch
+from project.core.logging import setup_logging,get_logger
+setup_logging(log_file_path=sys.argv[1])
+logger=get_logger("project.probe")
+from project.core.logging.context import set_trace_id
+set_trace_id("probe-0123456789")
+cycle={"password":"MARKER"}
+cycle["recursive"]=cycle
+try:
+    with logger.span("probe"):
+        raise ValueError("password=MARKER")
+except ValueError:
+    pass
+logger.log_llm_call("test",duration_ms=1,success=False,error="Bearer MARKER012345678901234567890",nested=cycle)
+handler=next(h for h in logging.root.handlers if isinstance(h,logging.FileHandler))
+with patch.object(handler.stream,"write",side_effect=OSError("disk")):
+    logging.warning("password=%s","MARKER")
+logger.log_llm_call("test",duration_ms=2,user_message="PRIVATE"+"x"*2600+"TAIL")
+"""
+    run = subprocess.run(
+        [sys.executable, "-c", script, str(log)], capture_output=True, check=True, text=True
+    )
+    file = log.read_text()
+    assert "MARKER" not in file + run.stdout + run.stderr
+    assert "ValueError" in file and "trace_id" in run.stdout and "llm.call" in run.stdout
+    assert "PRIVATE" not in run.stdout and "TAIL" in file
+    assert run.stderr.strip()

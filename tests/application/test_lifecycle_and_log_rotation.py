@@ -384,3 +384,21 @@ class TestLogRotation:
         assert target.is_dir()
         assert path.parent == target
         assert path.name.endswith(".ndjson")
+
+
+def test_rotation_respects_other_writers_and_foreign_files(tmp_path: Path) -> None:
+    import fcntl
+
+    names = [create_run_log_path(str(tmp_path)) for _ in range(3)]
+    assert len(set(names)) == 3
+    foreign = tmp_path / "archive.ndjson"
+    foreign.touch()
+    for path in names:
+        path.touch()
+    with names[0].open("a") as live:
+        fcntl.flock(live, fcntl.LOCK_SH)
+        rotate_log_files(str(tmp_path), 1)
+        live.write("active")
+    assert names[0].read_text() == "active"
+    assert names[2].exists() and foreign.exists() and not names[1].exists()
+    assert rotate_log_files(str(tmp_path), 1) == 1

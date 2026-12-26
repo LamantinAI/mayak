@@ -101,7 +101,16 @@ def _trace_events(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
             ev = json.loads(raw)
         except ValueError:
             continue
-        if isinstance(ev, dict) and isinstance(ev.get("trace_id"), str) and ev["trace_id"]:
+        if (
+            isinstance(ev, dict)
+            and isinstance(ev.get("trace_id"), str)
+            and ev["trace_id"]
+            and isinstance(ev.get("event_id", ""), str)
+            and all(
+                ev.get(key) is None or isinstance(ev[key], str)
+                for key in ("span_id", "parent_span_id", "span_name")
+            )
+        ):
             yield ev
 
 
