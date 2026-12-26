@@ -18,7 +18,7 @@ def _safe_lifecycle_event(logger: SemanticLogger, event_name: str, category: str
         logger.log_system_event(event_name=event_name, category=category)
     except Exception as log_err:
         with suppress(Exception):
-            sys.stderr.write(f"[lifecycle] logging {event_name} failed: {log_err!r}\n")
+            sys.stderr.write(f"[lifecycle] logging {event_name} failed: {type(log_err).__name__}\n")
 
 
 def create_lifespan(

@@ -285,7 +285,7 @@ def _run(owners: ExitStack) -> None:
             # Shutdown must finish regardless, but a silently missing trace
             # summary is exactly the kind of absence an agent later mistakes for "nothing
             # happened". Say so on stderr; the handlers are already closed by this point.
-            sys.stderr.write(f"[shutdown] trace summary not written: {error!r}\n")
+            sys.stderr.write(f"[shutdown] trace summary not written: {type(error).__name__}\n")
 
 
 def run_application() -> None:
@@ -298,7 +298,7 @@ def run_application() -> None:
         try:
             get_logger(__name__).log_error(error_type="configuration_error", message=str(e))
         except Exception:
-            sys.stderr.write(f"Configuration Error: {e}\n")
+            sys.stderr.write(f"Configuration Error: {type(e).__name__}\n")
         sys.exit(1)
     except Exception as e:
         try:
@@ -306,7 +306,7 @@ def run_application() -> None:
                 error_type="application_error", message=str(e), exception=e
             )
         except Exception:
-            sys.stderr.write(f"Application Error: {e}\n")
+            sys.stderr.write(f"Application Error: {type(e).__name__}\n")
         sys.exit(1)
 
 

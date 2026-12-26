@@ -133,6 +133,6 @@ def setup_logging(
         # either — this is the one place where the semantic logger itself may be unusable, so the
         # note goes straight to stderr.
         with suppress(OSError, ValueError):
-            sys.stderr.write(f"[logging] configuration notice suppressed: {error!r}\n")
+            sys.stderr.write(f"[logging] configuration notice suppressed: {type(error).__name__}\n")
 
     return log_config

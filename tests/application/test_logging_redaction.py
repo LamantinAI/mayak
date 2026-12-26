@@ -147,3 +147,23 @@ def test_error_enum_and_broken_diagnostic_stream(monkeypatch: pytest.MonkeyPatch
     broken.close()
     monkeypatch.setattr("sys.stderr", broken)
     Console(broken).emit(logging.makeLogRecord({"msg": "failure"}))
+
+
+def test_last_resort_diagnostics_omit_exception_payload(capsys: pytest.CaptureFixture[str]) -> None:
+    from unittest.mock import Mock, patch
+    from project.core.lifecycle import _safe_lifecycle_event
+    from project.launcher import main as launcher
+
+    failing = Mock()
+    failing.log_system_event.side_effect = RuntimeError("password=MARKER")
+    _safe_lifecycle_event(failing, "shutdown", "lifecycle")
+    with (
+        patch.object(launcher, "main", side_effect=ValueError("password=MARKER")),
+        patch.object(launcher, "get_logger", side_effect=RuntimeError("logging failed")),
+        pytest.raises(SystemExit) as stopped,
+    ):
+        launcher.run_application()
+    err = capsys.readouterr().err
+    assert stopped.value.code == 1
+    assert "shutdown" in err and "Application Error" in err
+    assert "MARKER" not in err

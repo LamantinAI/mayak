@@ -240,7 +240,7 @@ def _safe_cleanup_span(logger: Any, service_count: int) -> Iterator[Any]:
     except Exception as log_err:
         span_cm = None
         with suppress(Exception):
-            sys.stderr.write(f"[cleanup] failed to enter cleanup span: {log_err!r}\n")
+            sys.stderr.write(f"[cleanup] failed to enter cleanup span: {type(log_err).__name__}\n")
     try:
         yield span_ctx
     finally:
@@ -249,7 +249,9 @@ def _safe_cleanup_span(logger: Any, service_count: int) -> Iterator[Any]:
                 span_cm.__exit__(None, None, None)
             except Exception as log_err:
                 with suppress(Exception):
-                    sys.stderr.write(f"[cleanup] failed to exit cleanup span: {log_err!r}\n")
+                    sys.stderr.write(
+                        f"[cleanup] failed to exit cleanup span: {type(log_err).__name__}\n"
+                    )
 
 
 async def _close_pool(
@@ -326,7 +328,9 @@ async def cleanup_services(
                 logger.log_system_event(event_name="services_cleaned_up", category="cleanup")
         except Exception as log_err:
             with suppress(Exception):
-                sys.stderr.write(f"[cleanup] could not log cleanup result: {log_err!r}\n")
+                sys.stderr.write(
+                    f"[cleanup] could not log cleanup result: {type(log_err).__name__}\n"
+                )
     if on_result is not None:
         on_result(error is None)
     if interrupted is not None:
