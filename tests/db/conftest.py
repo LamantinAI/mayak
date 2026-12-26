@@ -92,27 +92,23 @@ def _in_db_tier(rootpath: Path, nodeid: str) -> bool:
 
 
 def _write_db_summary(terminalreporter: pytest.TerminalReporter) -> None:
-    target = os.environ.get("MAYAK_DB_TEST_SUMMARY_FILE")
+    target = terminalreporter.config.option.mayak_db_summary
     if not target:
         return
     rootpath = Path(terminalreporter.config.rootpath)
     stats = terminalreporter.stats
-    passed = {
-        r.nodeid
-        for r in stats.get("passed", ())
-        if getattr(r, "when", None) == "call" and _in_db_tier(rootpath, r.nodeid)
-    }
-    failed = {
-        r.nodeid
-        for key in ("failed", "error")
-        for r in stats.get(key, ())
-        if _in_db_tier(rootpath, r.nodeid)
-    }
-    skipped = (
-        {r.nodeid for r in stats.get("skipped", ()) if _in_db_tier(rootpath, r.nodeid)}
-        - passed
-        - failed
-    )
+
+    def ids(*keys: str, call: bool = False) -> set[str]:
+        return {
+            r.nodeid
+            for key in keys
+            for r in stats.get(key, ())
+            if (not call or r.when == "call") and _in_db_tier(rootpath, r.nodeid)
+        }
+
+    passed = ids("passed", "xpassed", call=True)
+    failed = ids("failed", "error")
+    skipped = ids("skipped", "xfailed") - passed - failed
     deselected = max(
         sum(
             1
@@ -122,7 +118,7 @@ def _write_db_summary(terminalreporter: pytest.TerminalReporter) -> None:
         terminalreporter.config.stash.get(_DESELECTED_KEY, 0),
     )
     payload = {
-        "executed": len(passed | failed),
+        "executed": len(passed | ids("failed", call=True)),
         "passed": len(passed),
         "failed": len(failed),
         "skipped": len(skipped),

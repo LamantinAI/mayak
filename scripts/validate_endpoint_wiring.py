@@ -577,15 +577,21 @@ def _chain_issues(repo_root: Path, facts: WiringFacts) -> list[EndpointWiringIss
 # Returns: Router variable names mapped to their 1-based assignment lines.
 def _router_definitions(tree: ast.AST) -> dict[str, int]:
     routers: dict[str, int] = {}
+    target: ast.expr
     for node in getattr(tree, "body", []):
-        if not isinstance(node, ast.Assign):
+        if isinstance(node, ast.AnnAssign):
+            target = node.target
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        else:
             continue
-        if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
-            continue
-        if not isinstance(node.value, ast.Call):
-            continue
-        if isinstance(node.value.func, ast.Name) and node.value.func.id == "APIRouter":
-            routers[node.targets[0].id] = node.lineno
+        if (
+            isinstance(target, ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "APIRouter"
+        ):
+            routers[target.id] = node.lineno
     return routers
 
 
@@ -611,7 +617,7 @@ def collect_registered_router_qualnames(repo_root: Path) -> set[str]:
         func = node.func
         if not isinstance(func, ast.Attribute) or func.attr != "include_router":
             continue
-        for argument in node.args:
+        for argument in [*node.args[:1], *(kw.value for kw in node.keywords if kw.arg == "router")]:
             if isinstance(argument, ast.Name):
                 registered.add(import_map.get(argument.id, argument.id))
             elif isinstance(argument, ast.Attribute) and isinstance(argument.value, ast.Name):

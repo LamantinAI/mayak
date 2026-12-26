@@ -1,6 +1,9 @@
 # FILE: tests/conftest.py
 # SUMMARY: Global test configuration and fixtures for the FastAPI backend test suite.
 
+import json
+from contextvars import ContextVar
+from fastapi import routing
 import pytest
 import os
 from pathlib import Path
@@ -169,3 +172,38 @@ def log_capture() -> Generator[list, None, None]:
 # same way. Routes hidden with include_in_schema=False are invisible here; the kernel ships none.
 def registered_paths(app: FastAPI) -> set[str]:
     return set(app.openapi()["paths"])
+
+
+# Consume the verification destinations before collection can spawn a child pytest.
+def pytest_configure(config: pytest.Config) -> None:
+    config.option.mayak_db_summary = os.environ.pop("MAYAK_DB_TEST_SUMMARY_FILE", None)
+    destination = os.environ.pop("MAYAK_HTTP_CALLS", None)
+    if not destination:
+        return
+    method = ContextVar("http_method", default="")
+    calls: set[tuple[str, int, str, str]] = set()
+    dispatch, handle = routing.run_endpoint_function, routing.APIRoute.handle
+
+    async def request(route: routing.APIRoute, scope: Any, receive: Any, send: Any) -> None:
+        token = method.set(scope["method"])
+        try:
+            await handle(route, scope, receive, send)
+        finally:
+            method.reset(token)
+
+    async def invoke(**kwargs: Any) -> Any:
+        dep = kwargs["dependant"]
+        code = getattr(dep.call, "__code__", None)
+        if code and method.get():
+            calls.add((code.co_filename, code.co_firstlineno, method.get(), dep.path))
+        return await dispatch(**kwargs)
+
+    patches = pytest.MonkeyPatch()
+    patches.setattr(routing, "run_endpoint_function", invoke)
+    patches.setattr(routing.APIRoute, "handle", request)
+    config.add_cleanup(patches.undo)
+
+    def save() -> None:
+        Path(destination).write_text(json.dumps(sorted(calls)))
+
+    config.add_cleanup(save)

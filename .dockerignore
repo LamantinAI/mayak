@@ -66,6 +66,7 @@ logs/
 .nox/
 .coverage
 coverage.xml
+coverage.proof
 htmlcov/
 .pytest_cache/
 .mypy_cache/

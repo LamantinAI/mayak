@@ -8,6 +8,8 @@ import argparse
 import json
 import os
 import shutil
+import re
+import tempfile
 import zlib
 import subprocess
 import sys
@@ -137,6 +139,7 @@ def _build_test_steps(
                 command=(
                     *_functional_compose(env),
                     "up",
+                    "--no-color",
                     "--build",
                     "--abort-on-container-exit",
                     "--exit-code-from",
@@ -239,7 +242,7 @@ def _run_command_capturing_e2e_summary(step: TestStep, summary_path: Path) -> No
         for line in proc.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()
-            if _E2E_SUMMARY_PREFIX in line:
+            if re.match(r"^(?:tests-\d+\s*\|\s*)?MAYAK_E2E_SUMMARY: ", line):
                 raw = line.split(_E2E_SUMMARY_PREFIX, 1)[1].strip()
                 try:
                     parsed = json.loads(raw)
@@ -292,7 +295,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         if step.name == "functional":
             _run_functional_step(step)
         else:
-            _run_command(step)
+            from scripts.verify_change import coverage_fingerprint
+
+            report = ROOT_DIR / "coverage.xml"
+            proof = report.with_suffix(".proof")
+            proof.unlink(missing_ok=True)
+            with tempfile.TemporaryDirectory() as work:
+                calls = Path(work) / "calls"
+                assert step.env is not None
+                from dataclasses import replace
+
+                _run_command(replace(step, env=dict(step.env) | {"MAYAK_HTTP_CALLS": str(calls)}))
+                proof.write_text(
+                    json.dumps(
+                        {
+                            "calls": json.loads(calls.read_text()),
+                            "digest": coverage_fingerprint(report),
+                        }
+                    )
+                )
 
     _emit("all requested test suites passed")
     return 0

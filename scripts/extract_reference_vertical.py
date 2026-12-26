@@ -91,9 +91,9 @@ LIVE_REFERENCES = (
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "1ff426f2ce1f3e65b45ba1eb84ccbfc164405a52136df0c393630e6826c7aba4",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "2175c4789d434f472664da8e8487683e1b164738179fdfe41e31b76c08de2df9",
+    "scripts/extract_reference_vertical.py": "f007f9ec2517be77929fd3abdccad68df743c40b7e57b3b77f722161406baa92",
     "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
-    "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
+    "tests/template/test_agent_onboarding.py": "1f3b2bd5e4942b20b539332536e257f600eb5f6f68bd99511b6ae60d9251f701",
     "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
     "tests/template/test_doctor_ai_context.py": "0b5888edd08358fa77147667a6f5f2ebc93942e805ef2f25a8122d7d7c467a4d",
@@ -104,6 +104,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
     "tests/template/test_previous_release_recipe.py": "26e55c88e48f7c5348cba772523a8cfa03a89a8492e5ccd6b6fad87aa1c92623",
     "tests/template/test_product_line_count.py": "81c2fe58d852aa1fd3187c8ba13d4d864ba16d5493b80f1173967e3557ef69b0",
+    "tests/template/test_proof.py": "4ce081c861aca10eae3bf6a11d144b00d1b774dcbbbf1eb2f87517151cb4c8fc",
     "tests/template/test_run_all_tests.py": "d6de51619ee8f7e9b259392f702ef2b8eabddcd5078ee76f7c94b1dbfac34254",
     "tests/template/test_run_mutations.py": "b1c1b62427fd85ac8841dfc70aee0a050b8af974dafddb26996ee27d5a50c27a",
     "tests/template/test_serve_target.py": "1fd192103c84b755ebf7dd18ba4718a4c96cb29e8cc8d93ad37ce1fb8fb28cb1",
@@ -123,7 +124,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_validate_test_quality.py": "aec440fbfa42e237c39af516287e558982aba1639ca08569c505ed05e970cce8",
     "tests/template/test_validator_error_contract.py": "54ed48150e64b71c6c2edbbc8d10cab3d5551cefeadec405ad4f23ac8dc14324",
     "tests/template/test_verify_blocked.py": "6b7172e9d83e0d643919c178a8cca595305d6dc57a80667b28901d2fc6fe96e7",
-    "tests/template/test_verify_reliability.py": "f6278e8c4c8c6fb0ec7f8cbaa811feb081e951436c9d3e8cb218b29e87c92426",
+    "tests/template/test_verify_reliability.py": "0cf78fd1ef2ec80d265062f1dda0bb3ee45155b05a673373fd5659b9c14dbb2a",
 }
 
 SAMPLE_REVISIONS = (

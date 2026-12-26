@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import os
 import shutil
@@ -89,15 +90,15 @@ def needs_e2e(base: str) -> bool:
     return _needs_e2e(_working_diff(base)[1])
 
 
-def _handlers(source: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
-    tree = ast.parse(source)
-    routers = set(_router_definitions(tree))
-    return {
-        node.name: node
-        for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and _route_handler_routers(node, routers)
-    }
+def coverage_fingerprint(report: Path) -> str:
+    digest = hashlib.sha256()
+    for path in [
+        report,
+        *sorted(Path("project").rglob("*.py")),
+        *sorted(Path("tests").rglob("*.py")),
+    ]:
+        digest.update(str(path).encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def unexercised_handlers(report: Path) -> tuple[int, list[str]]:
@@ -110,19 +111,60 @@ def unexercised_handlers(report: Path) -> tuple[int, list[str]]:
         }
         for item in ElementTree.parse(report).findall(".//class")
     }
+    proof = report.with_suffix(".proof")
+    receipt = json.loads(proof.read_text()) if proof.exists() else {}
+    calls = (
+        receipt.get("calls", []) if receipt.get("digest") == coverage_fingerprint(report) else []
+    )
     count = 0
     missing = []
     for path in sorted(Path("project/infrastructure/api/endpoints").rglob("*.py")):
         if not _is_endpoint_module(path):
             continue
         name = path.as_posix()
-        for handler in _handlers(path.read_text(encoding="utf-8")).values():
-            count += 1
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        routers = set(_router_definitions(tree))
+        for handler in tree.body:
+            if not isinstance(
+                handler, (ast.FunctionDef, ast.AsyncFunctionDef)
+            ) or not _route_handler_routers(handler, routers):
+                continue
             body = handler.body[1:] if ast.get_docstring(handler, clean=False) else handler.body
             covered = hits.get(name.removeprefix("project/"), set())
             end = handler.end_lineno or handler.lineno
-            if not body or not any(body[0].lineno <= line <= end for line in covered):
-                missing.append(f"{name}:{handler.lineno} {handler.name}")
+            first = handler.decorator_list[0].lineno
+            for dec in handler.decorator_list:
+                if (
+                    not isinstance(dec, ast.Call)
+                    or not isinstance(dec.func, ast.Attribute)
+                    or not isinstance(dec.func.value, ast.Name)
+                    or dec.func.value.id not in routers
+                ):
+                    continue
+                count += 1
+                url = (
+                    dec.args[0]
+                    if dec.args
+                    else next((k.value for k in dec.keywords if k.arg == "path"), None)
+                )
+                suffix = (
+                    url.value
+                    if isinstance(url, ast.Constant) and isinstance(url.value, str)
+                    else ""
+                )
+                dispatched = any(
+                    Path(file).resolve() == path.resolve()
+                    and line == first
+                    and method == dec.func.attr.upper()
+                    and route.endswith(suffix)
+                    for file, line, method, route in calls
+                )
+                if (
+                    not dispatched
+                    or not body
+                    or not any(body[0].lineno <= line <= end for line in covered)
+                ):
+                    missing.append(f"{name}:{handler.lineno} {handler.name}")
 
     return count, missing
 
@@ -204,6 +246,11 @@ def _stale_report(report: Path, paths: set[str]) -> str | None:
     newest = max(changed, key=lambda path: path.stat().st_mtime, default=None)
     if not report.is_file() or (newest and newest.stat().st_mtime > report.stat().st_mtime):
         return str(newest or "the change")
+    proof = report.with_suffix(".proof")
+    if not proof.exists() or json.loads(proof.read_text()).get("digest") != coverage_fingerprint(
+        report
+    ):
+        return "the measured source snapshot"
     return None
 
 
@@ -329,6 +376,11 @@ def _report_db_tier(
             f"deselected={deselected} (source: pytest)",
             flush=True,
         )
+        if declared_db == "postgres" and (
+            summary.get("failed") or (executed and executed != summary.get("passed"))
+        ):
+            print("verify: BLOCKED — inconsistent or failed tests/db summary")
+            return 3
         if declared_db == "postgres" and executed == 0:
             print(
                 f"verify: BLOCKED — tests/db executed 0 tests (skipped={skipped}, "
