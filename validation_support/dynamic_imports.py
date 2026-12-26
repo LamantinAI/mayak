@@ -9,11 +9,9 @@
 # disables two gates at once, which is why the detection lives here once rather than in each of
 # them.
 #
-# The names are resolved per FILE rather than per call. Matching on the attribute name alone would
-# flag `registry.import_module("psycopg")` on an unrelated object and would miss
-# `from importlib import import_module as pull`, because the call no longer spells the name this
-# module knows. Reading the file's own import statements first fixes both: a call counts only when
-# the name it uses is bound to importlib in that file.
+# Track importlib names and aliases within their scope, excluding shadowing parameters.
+# Attribute spelling alone would flag unrelated registry.import_module calls.
+# This is a static approximation. It does not interpret reassignment or branch-dependent bindings.
 
 from __future__ import annotations
 
