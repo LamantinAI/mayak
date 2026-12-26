@@ -2,7 +2,7 @@
 # SUMMARY: Composition Root that creates and links all dependencies, creating adapters and injecting them into Core services for FastAPI application.
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 import sys
 from typing import Any, Dict
@@ -290,7 +290,12 @@ async def _close_pool(
     return None, interrupted
 
 
-async def cleanup_services(services: Dict[str, Any], *, timeout: float | None = None) -> bool:
+async def cleanup_services(
+    services: Dict[str, Any],
+    *,
+    timeout: float | None = None,
+    on_result: Callable[[bool], None] | None = None,
+) -> bool:
     logger = get_logger(__name__)
     budget = SHUTDOWN_CLEANUP_TIMEOUT_SECONDS if timeout is None else timeout
     error = interrupted = None
@@ -322,6 +327,8 @@ async def cleanup_services(services: Dict[str, Any], *, timeout: float | None = 
         except Exception as log_err:
             with suppress(Exception):
                 sys.stderr.write(f"[cleanup] could not log cleanup result: {log_err!r}\n")
+    if on_result is not None:
+        on_result(error is None)
     if interrupted is not None:
         raise interrupted
     return error is None

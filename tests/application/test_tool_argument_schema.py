@@ -107,3 +107,17 @@ def test_raw_dict_tool_is_refused_at_binding(test_settings: FixtureSettings) -> 
 
     with pytest.raises(TypeError, match="Pydantic"):
         _create_service(test_settings).bind_tools([tool])
+
+
+@pytest.mark.asyncio
+async def test_bound_alias_accepts_published_field(test_settings: FixtureSettings) -> None:
+    from project.infrastructure.agents.tool_runner import run_tool
+
+    class Arguments(BaseModel):
+        hall_id: int = Field(alias="hallId")
+
+    tool = StructuredTool.from_function(_find_sessions, args_schema=Arguments)
+    _create_service(test_settings).bind_tools([tool])
+    (name,) = convert_to_openai_tool(tool)["function"]["parameters"]["properties"]
+    assert await run_tool(tool, {name: 5}) == "hall=5 coach=None"
+    assert Arguments.model_config.get("validate_by_name") is not True
