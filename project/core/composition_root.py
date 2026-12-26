@@ -2,7 +2,7 @@
 # SUMMARY: Composition Root that creates and links all dependencies, creating adapters and injecting them into Core services for FastAPI application.
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 import sys
 from typing import Any, Dict
@@ -240,7 +240,7 @@ def _safe_cleanup_span(logger: Any, service_count: int) -> Iterator[Any]:
     except Exception as log_err:
         span_cm = None
         with suppress(Exception):
-            sys.stderr.write(f"[cleanup] failed to enter cleanup span: {log_err!r}\n")
+            sys.stderr.write(f"[cleanup] failed to enter cleanup span: {type(log_err).__name__}\n")
     try:
         yield span_ctx
     finally:
@@ -249,7 +249,9 @@ def _safe_cleanup_span(logger: Any, service_count: int) -> Iterator[Any]:
                 span_cm.__exit__(None, None, None)
             except Exception as log_err:
                 with suppress(Exception):
-                    sys.stderr.write(f"[cleanup] failed to exit cleanup span: {log_err!r}\n")
+                    sys.stderr.write(
+                        f"[cleanup] failed to exit cleanup span: {type(log_err).__name__}\n"
+                    )
 
 
 async def _close_pool(
@@ -290,7 +292,12 @@ async def _close_pool(
     return None, interrupted
 
 
-async def cleanup_services(services: Dict[str, Any], *, timeout: float | None = None) -> bool:
+async def cleanup_services(
+    services: Dict[str, Any],
+    *,
+    timeout: float | None = None,
+    on_result: Callable[[bool], None] | None = None,
+) -> bool:
     logger = get_logger(__name__)
     budget = SHUTDOWN_CLEANUP_TIMEOUT_SECONDS if timeout is None else timeout
     error = interrupted = None
@@ -321,7 +328,11 @@ async def cleanup_services(services: Dict[str, Any], *, timeout: float | None = 
                 logger.log_system_event(event_name="services_cleaned_up", category="cleanup")
         except Exception as log_err:
             with suppress(Exception):
-                sys.stderr.write(f"[cleanup] could not log cleanup result: {log_err!r}\n")
+                sys.stderr.write(
+                    f"[cleanup] could not log cleanup result: {type(log_err).__name__}\n"
+                )
+    if on_result is not None:
+        on_result(error is None)
     if interrupted is not None:
         raise interrupted
     return error is None

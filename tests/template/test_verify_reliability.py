@@ -476,6 +476,9 @@ class TestRealPytestSummaryCapture:
             ).replace("rootpath: Path", "rootpath: Path"),
             encoding="utf-8",
         )
+        (tmp_path / "tests/conftest.py").write_text(
+            "import os\ndef pytest_configure(config):\n    config.option.mayak_db_summary=os.environ.pop('MAYAK_DB_TEST_SUMMARY_FILE')\n"
+        )
         # Re-add def _in_db_tier( prefix
         raw = (db_dir / "conftest.py").read_text(encoding="utf-8")
         (db_dir / "conftest.py").write_text(

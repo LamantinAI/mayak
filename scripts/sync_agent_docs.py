@@ -22,7 +22,7 @@ AGENTS_PATH = ROOT_DIR / "AGENTS.md"
 IMPORT_LINE = f"@{AGENTS_PATH.name}"
 _HAND_PLACED_SECTION_TITLES = ("Start here", "Working notes", "Task process")
 _SECTIONS_RENDERED_SEPARATELY = frozenset(_HAND_PLACED_SECTION_TITLES)
-_NAMED_SECTION_PATTERN = re.compile(r"^([A-Z][^:\n]*):\n((?:- .+\n?)+)", re.MULTILINE)
+_NAMED_SECTION_PATTERN = re.compile(r"^([A-Z][^:\n]*):\n((?:(?:- |[ \t]+).+\n?)+)", re.MULTILINE)
 DROPPED_SECTION_RULE_ID = "drift.agent_docs.section_dropped"
 _NEXT_COMMANDS = [
     "uv run python scripts/sync_agent_docs.py",
@@ -47,7 +47,9 @@ def _display_path(path: Path) -> str:
 
 # Return the bullet list under a plain `Title:` heading, or "" when the source carries none.
 def _extract_named_bullets(shared_rules: str, title: str) -> str:
-    match = re.search(rf"^{re.escape(title)}:\n((?:- .+\n?)+)", shared_rules, re.MULTILINE)
+    match = re.search(
+        rf"^{re.escape(title)}:\n((?:(?:- |[ \t]+).+\n?)+)", shared_rules, re.MULTILINE
+    )
     return match.group(1).rstrip() if match else ""
 
 
@@ -134,8 +136,9 @@ def _render_import_stub() -> str:
 
 
 # Build wrapper contents for every agent-facing file, refusing an unparseable or dropped section.
-def build_documents() -> dict[Path, str]:
-    shared_rules = SHARED_RULES_PATH.read_text(encoding="utf-8")
+def build_documents(shared_rules: str | None = None) -> dict[Path, str]:
+    if shared_rules is None:
+        shared_rules = SHARED_RULES_PATH.read_text(encoding="utf-8")
     malformed = malformed_section_headings(shared_rules)
     if malformed:
         raise DroppedSectionError(malformed)
@@ -152,19 +155,22 @@ def dropped_section_headings(shared_rules: str, documents: dict[Path, str]) -> l
     rendered_text = "\n".join(documents.values())
     dropped: list[str] = []
     heading: str | None = None
-    inside_block = False
+    blocks = {
+        f"{title}:": bullets for title, bullets in _NAMED_SECTION_PATTERN.findall(shared_rules)
+    }
     for line in shared_rules.splitlines():
         stripped = line.strip()
-        if stripped.startswith("- "):
-            if not inside_block and heading is not None and stripped not in rendered_text:
-                if heading not in dropped:
-                    dropped.append(heading)
-            inside_block = True
-            continue
-        inside_block = False
-        if not stripped or stripped.startswith("#"):
-            continue
-        if ":" in stripped:
+        if stripped.startswith("- ") or (line[:1].isspace() and stripped):
+            if (
+                heading
+                and (
+                    line not in blocks.get(heading, "").splitlines()
+                    or stripped not in rendered_text
+                )
+                and heading not in dropped
+            ):
+                dropped.append(heading)
+        elif ":" in stripped:
             heading = stripped
     return dropped
 

@@ -18,7 +18,7 @@ def _safe_lifecycle_event(logger: SemanticLogger, event_name: str, category: str
         logger.log_system_event(event_name=event_name, category=category)
     except Exception as log_err:
         with suppress(Exception):
-            sys.stderr.write(f"[lifecycle] logging {event_name} failed: {log_err!r}\n")
+            sys.stderr.write(f"[lifecycle] logging {event_name} failed: {type(log_err).__name__}\n")
 
 
 def create_lifespan(
@@ -60,10 +60,11 @@ def create_lifespan(
             # above never sees, and must still close the pool. Logging failures must never
             # prevent cleanup or replace the active cancellation/error.
             _safe_lifecycle_event(logger, "application_shutdown_initiated", "lifecycle")
-            cleaned = await cleanup_services(services)
-            if cleaned:
-                _safe_lifecycle_event(logger, "application_shutdown_completed", "lifecycle")
-            else:
-                _safe_lifecycle_event(logger, "application_shutdown_incomplete", "lifecycle")
+
+            def report(cleaned: bool) -> None:
+                outcome = "completed" if cleaned else "incomplete"
+                _safe_lifecycle_event(logger, f"application_shutdown_{outcome}", "lifecycle")
+
+            await cleanup_services(services, on_result=report)
 
     return lifespan

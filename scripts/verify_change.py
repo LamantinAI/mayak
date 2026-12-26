@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+from typing import TypedDict, cast
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from xml.etree import ElementTree
@@ -88,15 +90,27 @@ def needs_e2e(base: str) -> bool:
     return _needs_e2e(_working_diff(base)[1])
 
 
-def _handlers(source: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
-    tree = ast.parse(source)
-    routers = set(_router_definitions(tree))
-    return {
-        node.name: node
-        for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and _route_handler_routers(node, routers)
-    }
+def coverage_fingerprint(report: Path | None = None) -> str:
+    digest = hashlib.sha256()
+    for path in [
+        *([report] if report else []),
+        *sorted(Path("project").rglob("*.py")),
+        *sorted(Path("tests").rglob("*.py")),
+    ]:
+        digest.update(
+            str(path.resolve()).encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest()
+        )
+    return digest.hexdigest()
+
+
+def _receipt(report: Path) -> dict[str, object]:
+    try:
+        data = json.loads(report.with_suffix(".proof").read_text())
+    except (OSError, ValueError):
+        return {}
+    if isinstance(data, dict) and data.get("digest") == coverage_fingerprint(report):
+        return data
+    return {}
 
 
 def unexercised_handlers(report: Path) -> tuple[int, list[str]]:
@@ -109,19 +123,58 @@ def unexercised_handlers(report: Path) -> tuple[int, list[str]]:
         }
         for item in ElementTree.parse(report).findall(".//class")
     }
+    calls = _receipt(report).get("calls")
+    if not isinstance(calls, list):
+        calls = []
     count = 0
     missing = []
     for path in sorted(Path("project/infrastructure/api/endpoints").rglob("*.py")):
         if not _is_endpoint_module(path):
             continue
         name = path.as_posix()
-        for handler in _handlers(path.read_text(encoding="utf-8")).values():
-            count += 1
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        routers = set(_router_definitions(tree))
+        for handler in tree.body:
+            if not isinstance(
+                handler, (ast.FunctionDef, ast.AsyncFunctionDef)
+            ) or not _route_handler_routers(handler, routers):
+                continue
             body = handler.body[1:] if ast.get_docstring(handler, clean=False) else handler.body
             covered = hits.get(name.removeprefix("project/"), set())
             end = handler.end_lineno or handler.lineno
-            if not body or not any(body[0].lineno <= line <= end for line in covered):
-                missing.append(f"{name}:{handler.lineno} {handler.name}")
+            first = handler.decorator_list[0].lineno
+            for dec in handler.decorator_list:
+                if (
+                    not isinstance(dec, ast.Call)
+                    or not isinstance(dec.func, ast.Attribute)
+                    or not isinstance(dec.func.value, ast.Name)
+                    or dec.func.value.id not in routers
+                ):
+                    continue
+                count += 1
+                url = (
+                    dec.args[0]
+                    if dec.args
+                    else next((k.value for k in dec.keywords if k.arg == "path"), None)
+                )
+                suffix = (
+                    url.value
+                    if isinstance(url, ast.Constant) and isinstance(url.value, str)
+                    else ""
+                )
+                dispatched = any(
+                    Path(file).resolve() == path.resolve()
+                    and line == first
+                    and method == dec.func.attr.upper()
+                    and route.endswith(suffix)
+                    for file, line, method, route in calls
+                )
+                if (
+                    not dispatched
+                    or not body
+                    or not any(body[0].lineno <= line <= end for line in covered)
+                ):
+                    missing.append(f"{name}:{handler.lineno} {handler.name}")
 
     return count, missing
 
@@ -203,6 +256,8 @@ def _stale_report(report: Path, paths: set[str]) -> str | None:
     newest = max(changed, key=lambda path: path.stat().st_mtime, default=None)
     if not report.is_file() or (newest and newest.stat().st_mtime > report.stat().st_mtime):
         return str(newest or "the change")
+    if not _receipt(report):
+        return "the measured source snapshot"
     return None
 
 
@@ -226,14 +281,37 @@ def _has_test_files(directory: Path) -> bool:
     return directory.is_dir() and any(directory.rglob("test_*.py"))
 
 
-def _read_json_summary(path: Path) -> dict[str, object] | None:
+class _Summary(TypedDict, total=False):
+    passed: int
+    failed: int
+    skipped: int
+    executed: int
+    deselected: int
+    product_executed: int
+    product_skipped: int
+    product_deselected: int
+    executed_product_files: list[str]
+
+
+def _read_json_summary(path: Path) -> _Summary | None:
     if not path.is_file():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    files = data.get("executed_product_files", [])
+    if not isinstance(files, list) or not all(isinstance(item, str) for item in files):
+        return None
+    if any(
+        type(data.get(k, 0)) is not int or data.get(k, 0) < 0
+        for k in _Summary.__annotations__
+        if k != "executed_product_files"
+    ):
+        return None
+    return cast(_Summary, data)
 
 
 def _check_database_profile_conflict(root: Path) -> tuple[str | None, bool, str, int]:
@@ -305,6 +383,11 @@ def _report_db_tier(
             f"deselected={deselected} (source: pytest)",
             flush=True,
         )
+        if declared_db == "postgres" and (
+            summary.get("failed") or (executed and executed != summary.get("passed"))
+        ):
+            print("verify: BLOCKED — inconsistent or failed tests/db summary")
+            return 3
         if declared_db == "postgres" and executed == 0:
             print(
                 f"verify: BLOCKED — tests/db executed 0 tests (skipped={skipped}, "

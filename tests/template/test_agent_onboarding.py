@@ -86,6 +86,15 @@ def test_import_coverage_does_not_count_as_running_a_route(
     assert unexercised_handlers(report) == (1, [f"project/{filename}:4 preview"])
 
     report.write_text(xml.format(body_hits=1))
+    assert unexercised_handlers(report)[1]
+    from scripts.verify_change import coverage_fingerprint
+    import json
+
+    report.with_suffix(".proof").write_text(
+        json.dumps(
+            {"digest": coverage_fingerprint(report), "calls": [[str(route), 3, "GET", "/preview"]]}
+        )
+    )
     assert unexercised_handlers(report) == (1, [])
 
 

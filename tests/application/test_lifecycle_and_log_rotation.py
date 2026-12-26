@@ -113,7 +113,7 @@ class TestLifespanShutdownResilience:
     @pytest.mark.unit
     @pytest.mark.parametrize("cancel_count", [0, 1, 3])
     async def test_slow_close_survives_zero_one_or_repeated_cancellations(
-        self, test_settings: Any, cancel_count: int
+        self, test_settings: Any, cancel_count: int, log_capture: list
     ) -> None:
         entered_close = asyncio.Event()
         allow_finish = asyncio.Event()
@@ -149,10 +149,13 @@ class TestLifespanShutdownResilience:
         else:
             with pytest.raises(asyncio.CancelledError) as exc_info:
                 await task
-            assert "cancel-0" in str(exc_info.value) or exc_info.value is not None
+            assert str(exc_info.value) == "cancel-0"
 
         assert close_calls == 1
         assert close_completed is True
+        assert [x["kwargs"].get("event_id") for x in log_capture].count(
+            "system.application_shutdown_completed"
+        ) == 1
 
     @pytest.mark.unit
     async def test_logger_failure_at_shutdown_does_not_block_cleanup_or_mask_cancel(
@@ -217,6 +220,7 @@ class TestLifespanShutdownResilience:
         assert close_calls == 1
         events = [entry["kwargs"].get("event_id") for entry in log_capture]
         assert "system.application_shutdown_completed" not in events
+        assert events.count("system.application_shutdown_incomplete") == 1
         assert "system.services_cleaned_up" not in events
         assert any(
             entry["kwargs"].get("data", {}).get("error_type") == "cleanup_pool_failed"
@@ -276,6 +280,7 @@ class TestLifespanShutdownResilience:
         events = [entry["kwargs"].get("event_id") for entry in log_capture]
         assert "system.services_cleaned_up" not in events
         assert "system.application_shutdown_completed" not in events
+        assert events.count("system.application_shutdown_incomplete") == 1
         assert any(
             entry["kwargs"].get("data", {}).get("error_type") == "cleanup_pool_timed_out"
             for entry in log_capture
@@ -379,3 +384,21 @@ class TestLogRotation:
         assert target.is_dir()
         assert path.parent == target
         assert path.name.endswith(".ndjson")
+
+
+def test_rotation_respects_other_writers_and_foreign_files(tmp_path: Path) -> None:
+    import fcntl
+
+    names = [create_run_log_path(str(tmp_path)) for _ in range(3)]
+    assert len(set(names)) == 3
+    foreign = tmp_path / "archive.ndjson"
+    foreign.touch()
+    for path in names:
+        path.touch()
+    with names[0].open("a") as live:
+        fcntl.flock(live, fcntl.LOCK_SH)
+        rotate_log_files(str(tmp_path), 1)
+        live.write("active")
+    assert names[0].read_text() == "active"
+    assert names[2].exists() and foreign.exists() and not names[1].exists()
+    assert rotate_log_files(str(tmp_path), 1) == 1

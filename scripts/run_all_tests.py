@@ -7,7 +7,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import shutil
+import re
+import tempfile
 import zlib
 import subprocess
 import sys
@@ -34,9 +37,12 @@ COVERAGE_FLOOR_PERCENT = 60
 
 
 # Compose otherwise names every checkout's stack 'functional'; teardown can remove another's.
+_RUN = os.environ.get("MAYAK_E2E_RUN_ID") or os.environ.get("GITHUB_RUN_ID") or secrets.token_hex(6)
+
+
 def functional_compose_project() -> str:
     digest = zlib.crc32(str(ROOT_DIR).encode("utf-8"))
-    return f"functional-{digest}"
+    return f"functional-{digest}-{_RUN}"
 
 
 # Shell POSTGRES_* values override Compose's functional env file and can break its login.
@@ -137,6 +143,7 @@ def _build_test_steps(
                 command=(
                     *_functional_compose(env),
                     "up",
+                    "--no-color",
                     "--build",
                     "--abort-on-container-exit",
                     "--exit-code-from",
@@ -239,7 +246,7 @@ def _run_command_capturing_e2e_summary(step: TestStep, summary_path: Path) -> No
         for line in proc.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()
-            if _E2E_SUMMARY_PREFIX in line:
+            if re.match(r"^(?:tests-\d+\s*\|\s*)?MAYAK_E2E_SUMMARY: ", line):
                 raw = line.split(_E2E_SUMMARY_PREFIX, 1)[1].strip()
                 try:
                     parsed = json.loads(raw)
@@ -269,10 +276,10 @@ def _run_functional_step(step: TestStep) -> None:
         raise
     finally:
         subprocess.run(
-            (*compose, "down", "-v", "--remove-orphans"),
+            (*compose, "down", "-v", "--remove-orphans", "--rmi", "local"),
             cwd=FUNCTIONAL_DIR,
             env=step.env,
-            check=False,
+            check=True,
         )
 
 
@@ -292,7 +299,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         if step.name == "functional":
             _run_functional_step(step)
         else:
-            _run_command(step)
+            from scripts.verify_change import coverage_fingerprint
+
+            report = ROOT_DIR / "coverage.xml"
+            proof = report.with_suffix(".proof")
+            proof.unlink(missing_ok=True)
+            snapshot = coverage_fingerprint()
+            with tempfile.TemporaryDirectory() as work:
+                calls = Path(work) / "calls"
+                assert step.env is not None
+                from dataclasses import replace
+
+                _run_command(replace(step, env=dict(step.env) | {"MAYAK_HTTP_CALLS": str(calls)}))
+                if coverage_fingerprint() != snapshot:
+                    raise RuntimeError(
+                        "Python sources changed during measurement. Run the suite again."
+                    )
+                proof.write_text(
+                    json.dumps(
+                        {
+                            "calls": json.loads(calls.read_text()),
+                            "digest": coverage_fingerprint(report),
+                        }
+                    )
+                )
 
     _emit("all requested test suites passed")
     return 0

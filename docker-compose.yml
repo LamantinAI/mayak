@@ -17,6 +17,7 @@ services:
       # mode was to edit .env by hand. Compose interpolation resolves this from the shell
       # first and from .env second — the same precedence load_dotenv gives
       # scripts/validate_migrations.py::postgres_is_enabled, so host and container agree.
+      SERVER_PORT: ${SERVER_PORT:-8000}
       POSTGRES_ENABLED: ${POSTGRES_ENABLED:-true}
       APP_STARTUP_MODE: ${APP_STARTUP_MODE-migrate-and-serve}
     entrypoint: /app/entrypoint.sh
@@ -24,7 +25,7 @@ services:
     # Deep-trace NDJSON is written inside the container under APP_LOG_DIR. Without this mount the
     # only way to read it was `docker exec`, and it vanished with the container — so the one channel
     # the agent has for diagnosing a running service did not survive a restart. `make logs` reads
-    # from the host side of this volume.
+    # Compose stdout only. Copy the file separately when full tracing is enabled.
     volumes:
       - app_logs:/app/logs
 

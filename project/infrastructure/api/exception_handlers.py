@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import FastAPI, Request, HTTPException, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -417,10 +418,17 @@ def _declare_the_error_envelope(app: FastAPI) -> None:
 
         generated = {"$ref": f"{_SCHEMA_REF_PREFIX}HTTPValidationError"}
         reference = {"$ref": f"{_SCHEMA_REF_PREFIX}{name_map['ErrorEnvelope']}"}
-        for operation in (op for path in schema.get("paths", {}).values() for op in path.values()):
-            content = operation.get("responses", {}).get("422", {}).get("content", {})
-            if content.get("application/json", {}).get("schema") == generated:
-                content["application/json"]["schema"] = dict(reference)
+        for route in iter_route_contexts(app.routes):
+            if not isinstance(route.route, APIRoute) or any(
+                str(code) == "422" for code in route.responses
+            ):
+                continue
+            path = schema.get("paths", {}).get(route.path_format, {})
+            for method in route.methods or ():
+                response = path.get(method.lower(), {}).get("responses", {}).get("422", {})
+                media = response.get("content", {}).get("application/json", {})
+                if media.get("schema") == generated:
+                    media["schema"] = dict(reference)
         return schema
 
     app.openapi = openapi  # type: ignore[method-assign]

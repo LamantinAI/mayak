@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import secrets
+import os
+import tempfile
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -52,7 +54,14 @@ def create_env_file(root: Path) -> str:
     if env_path.exists():
         return "exists"
     sample_text = (root / ".env.sample").read_text(encoding="utf-8")
-    env_path.write_text(render_env_from_sample(sample_text), encoding="utf-8")
+    # Publish only a complete private file. A concurrent creator wins without being overwritten.
+    with tempfile.NamedTemporaryFile(dir=root, mode="w", encoding="utf-8") as temp:
+        temp.write(render_env_from_sample(sample_text))
+        temp.flush()
+        try:
+            os.link(temp.name, env_path)
+        except FileExistsError:
+            return "exists"
     return "created"
 
 

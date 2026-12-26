@@ -86,6 +86,8 @@ def _cannot_start(detail: str) -> str:
 
 # Remove this checkout's test database container; its data lived in tmpfs and goes with it.
 def stop() -> int:
+    if os.environ.get(EXTERNAL_URL_ENV):
+        return 0
     return _compose("down", "-v", "--remove-orphans").returncode
 
 

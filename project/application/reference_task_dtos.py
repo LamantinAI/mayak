@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from pydantic import field_serializer
+from pydantic import ConfigDict, Field, field_serializer
+from pydantic.json_schema import SkipJsonSchema
 
 from project.application.core_model import CoreModel
 from project.domain.reference_task import ReferenceTask
@@ -23,12 +24,13 @@ class ReferenceTaskCreateRequest(CoreModel):
 # boundary or HTTP client, serialize with `payload.model_dump(exclude_unset=True)` so omitted
 # fields are not turned into explicit nulls.
 class ReferenceTaskUpdateRequest(CoreModel):
-    title: str | None = None
+    title: str | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     details: str | None = None
-    status: str | None = None
+    status: str | SkipJsonSchema[None] = Field(default_factory=lambda: None)
 
 
 class ReferenceTaskResponse(CoreModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
     id: str
     title: str
     details: str | None

@@ -39,7 +39,8 @@ class ReferenceTask:
 def check_title(title: str | None) -> str:
     if title is None:
         raise ValidationError("title must not be null", field="title")
-    if not title.strip():
+    title = title.strip()
+    if not title:
         raise ValidationError("title must not be empty", field="title")
     if "\x00" in title:
         raise ValidationError("title must not contain NUL", field="title")

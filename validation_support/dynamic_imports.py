@@ -9,74 +9,25 @@
 # disables two gates at once, which is why the detection lives here once rather than in each of
 # them.
 #
-# The names are resolved per FILE rather than per call. Matching on the attribute name alone would
-# flag `registry.import_module("psycopg")` on an unrelated object and would miss
-# `from importlib import import_module as pull`, because the call no longer spells the name this
-# module knows. Reading the file's own import statements first fixes both: a call counts only when
-# the name it uses is bound to importlib in that file.
+# Track importlib names and aliases within their scope, excluding shadowing parameters.
+# Attribute spelling alone would flag unrelated registry.import_module calls.
+# This is a static approximation. It does not interpret reassignment or branch-dependent bindings.
 
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass, field
+from importlib.util import resolve_name
 
-# The module whose import functions this detector follows.
-_IMPORTLIB_MODULE = "importlib"
-
-# Functions in importlib whose first argument names a module to import.
-_IMPORT_FUNCTIONS = frozenset({"import_module", "__import__"})
-
-# The keyword both functions accept for the module name, e.g. `__import__(name="psycopg")`.
-_MODULE_ARGUMENT = "name"
+_IMPORT_FUNCTIONS = {"import_module", "__import__"}
 
 
-# The names one file has bound to importlib and to its import functions.
-@dataclass
-class _Bindings:
-    # Names that refer to the importlib module here — `importlib`, plus any `as` alias.
-    modules: set[str] = field(default_factory=set)
-
-    # Bare names that call an import function — `__import__` always, plus whatever
-    # `from importlib import import_module [as x]` bound in this file.
-    functions: set[str] = field(default_factory=lambda: {"__import__"})
-
-
-# Read the file's import statements to learn which names lead to importlib.
-# tree: Parsed module.
-# Returns: Names bound to the module and to its import functions in this file.
-def _collect_bindings(tree: ast.AST) -> _Bindings:
-    bindings = _Bindings()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                # `import importlib.util` binds the name `importlib` too, so the
-                # first segment is what matters unless an explicit alias renames the whole path.
-                if alias.name == _IMPORTLIB_MODULE or alias.name.startswith(
-                    f"{_IMPORTLIB_MODULE}."
-                ):
-                    bindings.modules.add(alias.asname or alias.name.split(".")[0])
-        elif isinstance(node, ast.ImportFrom) and node.module == _IMPORTLIB_MODULE:
-            for alias in node.names:
-                if alias.name in _IMPORT_FUNCTIONS:
-                    bindings.functions.add(alias.asname or alias.name)
-    return bindings
-
-
-# Return the literal module name a call passes, positionally or by keyword.
-# node: The call being inspected.
-# Returns: The literal name, or None when it is absent or computed.
-# Only a literal is resolved. `importlib.import_module(name)` with a variable is deliberately
-# ignored rather than guessed: the module is decided at runtime, and a validator that invented a
-# name for it would report a violation nobody can act on. Same for a concatenation. That residue is
-# the honest limit of static analysis here — a project that must forbid the dynamic form outright
-# bans the call itself rather than trying to resolve its argument.
-def _module_name_argument(node: ast.Call) -> str | None:
-    candidates: list[ast.expr] = list(node.args[:1])
-    candidates.extend(keyword.value for keyword in node.keywords if keyword.arg == _MODULE_ARGUMENT)
-    for candidate in candidates:
-        if isinstance(candidate, ast.Constant) and isinstance(candidate.value, str):
-            return candidate.value or None
-    return None
+def _literal(node: ast.Call, index: int, key: str) -> str:
+    arg = (
+        node.args[index]
+        if len(node.args) > index
+        else next((k.value for k in node.keywords if k.arg == key), None)
+    )
+    return arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else ""
 
 
 # Return every module this file imports through a call rather than an import statement.
@@ -88,29 +39,54 @@ def _module_name_argument(node: ast.Call) -> str | None:
 # analysis rather than a name lookup, and each is a deliberate act rather than the ordinary
 # spelling an agent reaches for — which is the line this detector draws.
 def dynamic_import_targets(tree: ast.AST) -> list[tuple[str, int]]:
-    bindings = _collect_bindings(tree)
     found: list[tuple[str, int]] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
 
-        func = node.func
-        if isinstance(func, ast.Attribute):
-            # The receiver has to be a name this file bound to importlib. Without
-            # that check any object with a method called `import_module` was reported — measured,
-            # and exactly the kind of false positive that teaches people to distrust a gate.
-            receiver = func.value
-            if not isinstance(receiver, ast.Name) or receiver.id not in bindings.modules:
+    def visit(scope: ast.AST, modules: set[str], functions: set[str]) -> None:
+        pending = list(ast.iter_child_nodes(scope))
+        nodes = []
+        nested = []
+        while pending:
+            node = pending.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                nested.append(node)
                 continue
-            if func.attr not in _IMPORT_FUNCTIONS:
+            nodes.append(node)
+            pending.extend(ast.iter_child_nodes(node))
+            if isinstance(node, ast.Import):
+                modules.update(
+                    a.asname or "importlib"
+                    for a in node.names
+                    if a.name == "importlib" or (not a.asname and a.name.startswith("importlib."))
+                )
+            if isinstance(node, ast.ImportFrom) and node.module == "importlib":
+                functions.update(
+                    a.asname or a.name for a in node.names if a.name in _IMPORT_FUNCTIONS
+                )
+        for call in nodes:
+            if not isinstance(call, ast.Call):
                 continue
-        elif isinstance(func, ast.Name):
-            if func.id not in bindings.functions:
+            fn = call.func
+            if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+                if fn.attr not in _IMPORT_FUNCTIONS or fn.value.id not in modules:
+                    continue
+            elif not isinstance(fn, ast.Name) or fn.id not in functions:
                 continue
-        else:
-            continue
+            name = _literal(call, 0, "name")
+            if name.startswith(".") and (package := _literal(call, 1, "package")):
+                try:
+                    name = resolve_name(name, package)
+                except ImportError:
+                    pass
+            if name:
+                found.append((name, call.lineno))
+        for child in nested:
+            hidden = (
+                set()
+                if isinstance(child, ast.ClassDef)
+                else {arg.arg for arg in ast.walk(child.args) if isinstance(arg, ast.arg)}
+            )
+            visit(child, modules - hidden, functions - hidden)
 
-        target = _module_name_argument(node)
-        if target:
-            found.append((target, node.lineno))
+    visit(tree, set(), {"__import__"})
+    found.sort(key=lambda item: item[1])
     return found

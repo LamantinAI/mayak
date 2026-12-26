@@ -228,13 +228,6 @@ class AILoggingMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Skip logging for sampled-out health checks to reduce log noise. Read
-        # straight off the scope rather than building a Request: a skipped health ping should cost
-        # a dict lookup and a random draw, nothing more.
-        if scope["path"].rstrip("/") == "/health" and not should_sample_health_check():
-            await self.app(scope, receive, send)
-            return
-
         # A Request built from `scope` (and `receive`, unused otherwise) is a thin,
         # lazy view — no task group, no stream, no I/O — so header/query/client access below reuses
         # the same tested datastructures the BaseHTTPMiddleware version did.
@@ -244,6 +237,21 @@ class AILoggingMiddleware:
         # then W3C traceparent), with a fresh UUID fallback. Lets multi-service traces
         # stay correlated when an upstream caller already assigned an id.
         request_id = _extract_or_generate_request_id(request)
+
+        # Sampling changes observability only. Oversize declarations still take the
+        # common rejection path, even if the request would have been sampled out.
+        declared = _parse_content_length(request.headers.get("content-length"))
+        if (
+            scope["path"].rstrip("/") == "/health"
+            and not should_sample_health_check()
+            and (declared is None or declared <= self.max_body_bytes)
+        ):
+            await self.app(
+                scope,
+                _limited_receive(receive, self.max_body_bytes),
+                _observing_send(send, request_id, _ResponseObserver()),
+            )
+            return
 
         # Set trace_id for all logs within this request scope.
         trace_token = set_trace_id(request_id)
@@ -317,7 +325,6 @@ class AILoggingMiddleware:
                         # BaseHTTPMiddleware's memory stream did.
                         observer = _ResponseObserver()
                         observed_send = _observing_send(send, request_id, observer)
-                        declared = _parse_content_length(request.headers.get("content-length"))
                         if declared is not None and declared > self.max_body_bytes:
                             # Answered here, before the app. Raised instead, the 413 would leave
                             # this middleware — outside the handler that renders it — as a 500.

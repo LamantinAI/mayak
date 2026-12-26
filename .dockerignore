@@ -31,6 +31,7 @@ MANIFEST
 # into the image by `COPY . .`, so the build context — and the layer hash — depended on which
 # throwaway virtualenvs the author happened to have on disk.
 .env
+**/.env
 .venv
 .venv*
 env/
@@ -65,6 +66,7 @@ logs/
 .nox/
 .coverage
 coverage.xml
+coverage.proof
 htmlcov/
 .pytest_cache/
 .mypy_cache/

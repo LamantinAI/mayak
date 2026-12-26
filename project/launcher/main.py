@@ -2,6 +2,7 @@
 # SUMMARY: The main executable file for launching FastAPI application.
 
 import os
+from contextlib import ExitStack
 import signal
 import sys
 from types import FrameType
@@ -73,6 +74,11 @@ def create_app() -> FastAPI:
 
 
 def main() -> None:
+    with ExitStack() as owners:
+        _run(owners)
+
+
+def _run(owners: ExitStack) -> None:
     # Initialize application environment and logging.
     # We initialize logging in a safe bootstrap mode first, then reconfigure after validated settings load.
     log_config = setup_logging(level="INFO")
@@ -96,36 +102,37 @@ def main() -> None:
                     #                 eval / pre-prod stands can collect full pipeline traces
                     #                 without flipping debug ergonomics (reload, verbose stdout).
                     if settings.observability.full_trace_enabled:
-                        from project.core.logging.file_manager import (
-                            create_run_log_path,
-                            rotate_log_files,
-                        )
+                        from project.core.logging.file_manager import create_run_log_path, own_log
 
-                        log_file = create_run_log_path(settings.project.log_dir)
-                        rotate_log_files(
-                            settings.project.log_dir,
-                            settings.project.log_max_files,
-                        )
-                        log_file_path = str(log_file)
+                        try:
+                            path = create_run_log_path(settings.project.log_dir)
+                            owners.enter_context(own_log(path, settings.project.log_max_files))
+                            log_file_path = str(path)
+                        except OSError:
+                            sys.stderr.write(
+                                "[logging] full trace unavailable, using console only\n"
+                            )
 
-                    # Pick log level — DEBUG when either debug ergonomics
-                    #                 or full-trace is on, so DEBUG span events reach the file.
-                    effective_level = (
-                        "DEBUG"
-                        if (settings.project.debug or settings.observability.full_trace_enabled)
-                        else "INFO"
-                    )
-                    log_config = setup_logging(
-                        level=effective_level,
-                        force=True,
-                        log_file_path=log_file_path,
-                    )
+                    try:
+                        log_config = setup_logging(
+                            level="DEBUG" if settings.project.debug or log_file_path else "INFO",
+                            force=True,
+                            log_file_path=log_file_path,
+                        )
+                    except ValueError as error:
+                        if not log_file_path or not isinstance(error.__cause__, OSError):
+                            raise
+                        log_file_path = None
+                        sys.stderr.write("[logging] file handler unavailable, using console only\n")
+                        log_config = setup_logging(
+                            level="DEBUG" if settings.project.debug else "INFO", force=True
+                        )
                     vc_span.output = {
                         "debug": settings.project.debug,
-                        "full_trace": settings.observability.full_trace_enabled,
+                        "full_trace": bool(log_file_path),
                         "model": settings.llm.model,
                     }
-                    if settings.observability.full_trace_enabled:
+                    if log_file_path:
                         # Said out loud, once, where an operator reading the boot
                         # of a service will meet it. The flag records prompts and completions
                         # verbatim; the scrubber on that path removes credential shapes and knows
@@ -278,7 +285,7 @@ def main() -> None:
             # Shutdown must finish regardless, but a silently missing trace
             # summary is exactly the kind of absence an agent later mistakes for "nothing
             # happened". Say so on stderr; the handlers are already closed by this point.
-            sys.stderr.write(f"[shutdown] trace summary not written: {error!r}\n")
+            sys.stderr.write(f"[shutdown] trace summary not written: {type(error).__name__}\n")
 
 
 def run_application() -> None:
@@ -291,7 +298,7 @@ def run_application() -> None:
         try:
             get_logger(__name__).log_error(error_type="configuration_error", message=str(e))
         except Exception:
-            sys.stderr.write(f"Configuration Error: {e}\n")
+            sys.stderr.write(f"Configuration Error: {type(e).__name__}\n")
         sys.exit(1)
     except Exception as e:
         try:
@@ -299,7 +306,7 @@ def run_application() -> None:
                 error_type="application_error", message=str(e), exception=e
             )
         except Exception:
-            sys.stderr.write(f"Application Error: {e}\n")
+            sys.stderr.write(f"Application Error: {type(e).__name__}\n")
         sys.exit(1)
 
 

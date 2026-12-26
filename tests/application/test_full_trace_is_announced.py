@@ -33,7 +33,9 @@ def _warning_types(log_capture: list[dict]) -> list[str]:
 
 class TestTheServiceSaysWhatItIsRecording:
     @pytest.mark.unit
-    @pytest.mark.parametrize("full_trace", [True, False])
+    @pytest.mark.parametrize(
+        ("full_trace", "broken"), [(True, False), (False, False), (True, True), (False, True)]
+    )
     def test_the_warning_follows_the_flag(
         self,
         log_capture: list[dict],
@@ -41,12 +43,16 @@ class TestTheServiceSaysWhatItIsRecording:
         tmp_path: Any,
         monkeypatch: pytest.MonkeyPatch,
         full_trace: bool,
+        broken: bool,
     ) -> None:
         # monkeypatch rather than assignment, because `test_settings` is shared for
         # the session and `main()` reconfigures the root logger against `log_dir`. Left as they
         # were, both outlive the test: a later test writing a real log record would append into a
         # torn-down tmp directory, and every log call after that prints a logging error to stderr.
         monkeypatch.setattr(test_settings.observability, "full_trace_enabled", full_trace)
+        if broken:
+            tmp_path = tmp_path / "file"
+            tmp_path.touch()
         monkeypatch.setattr(test_settings.project, "log_dir", str(tmp_path))
         root_logger = logging.getLogger()
         handlers_before = list(root_logger.handlers)
@@ -76,7 +82,7 @@ class TestTheServiceSaysWhatItIsRecording:
             root_logger.setLevel(level_before)
 
         announced = "full_trace_records_content" in _warning_types(log_capture)
-        assert announced is full_trace
+        assert announced is (full_trace and not broken)
 
 
 class TestTheRecordedTextIsScrubbed:

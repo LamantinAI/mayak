@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -48,14 +49,14 @@ SAMPLE_FILES = (
     "tests/functional/src/test_reference_tasks_api.py",
 )
 SAMPLE_SHA256: dict[str, str] = {
-    "project/domain/reference_task.py": "78b81dc89af353f3a12fd2d5e713b8bff4945e0acb048e2356106760dfed34a4",
+    "project/domain/reference_task.py": "d9da44d827ef762947bc10fff75577003258263cdcb6a6a92338c870ae86832c",
     "project/application/reference_task_service.py": "71f94206663328bfdac85ec29a1290a30f20803e9471485b15e5801b77ca3158",
-    "project/application/reference_task_dtos.py": "4932adfbb23e74952e6d77465bb58761a4d7140cea7668c915fdfa25a3518b50",
+    "project/application/reference_task_dtos.py": "ef14360df96c18f5389eb2e84f3f76d30d629fb132e96b1919b83ac355840687",
     "project/infrastructure/persistence/reference_task_repository.py": "052f70df6662aebe3d434b3bfe39150ee6226732e5be69a8ccc9590447b843cf",
-    "project/infrastructure/api/endpoints/reference_tasks.py": "cf4be1ec16fa1035a351a915600ae627c0e20fa2b8e1ede45a5c851d67845ba9",
-    "tests/application/test_reference_task_vertical.py": "b6946ea1804bc2f343cc3a1ba5e2c75bd8c4b6378eda8fa1cbc4f056a447868d",
+    "project/infrastructure/api/endpoints/reference_tasks.py": "30416396f06f2ee4166b384243478abb31bfa661b10bf5ee5cf7bbd375db00f2",
+    "tests/application/test_reference_task_vertical.py": "52062766c525d6de2b75d80a58af05b85eafabfa60a52883797ef1a3b9dd9c91",
     "tests/db/test_reference_task_repository.py": "1c15da5bb2e391e715b7b183b2276ba85914e643502c3ff985fd7bd98cf0c0c8",
-    "tests/db/test_reference_tasks_api.py": "a52e31eaf49bb24096bbac8368ade29d1261537abc6f85457dcda013c771184c",
+    "tests/db/test_reference_tasks_api.py": "98bd554e9474e9d9151b92303ef27be5bdf0fd3c8057e30b71b389869d906ba9",
     "tests/functional/src/test_reference_tasks_api.py": "fa54fafdc5361aedc71c7ee27c0310dfe8fc13a42aa77c3b59ea125ebe56bc5a",
 }
 
@@ -71,11 +72,14 @@ TEMPLATE_ONLY = (
 # The extractor also needs protection when a product commits edits to it.
 SELF = "scripts/extract_reference_vertical.py"
 
-# Historical ADRs whose mentions of sample files are dated measurements rather than operational
-# pointers into the live scaffold. Only include an ADR here when it carries no instruction to open
-# or copy a moved file from SAMPLE_SHA256; operational ADRs (such as ADR-007) must keep redirecting
-# their live references to `.agents/skills/add-vertical/scaffold/...`.
-HISTORICAL_ADRS = frozenset({"docs/adr/ADR-010-what-the-gates-do-not-see.md"})
+# Only these shipped files have live references to the example. Never scan product text.
+LIVE_REFERENCES = (
+    ".agents/skills/add-vertical/SKILL.md",
+    "docs/adr/ADR-001-pragmatic-cbm.md",
+    "docs/adr/ADR-007-autocommit-and-explicit-transactions.md",
+    "project/core/logging/logger.py",
+    "validation_support/dynamic_imports.py",
+)
 
 # Every file under TEMPLATE_ONLY the template ships, with its digest: the only files the extraction
 # deletes there. Until 1.3.2 it deleted what `git ls-files` listed, and a project's own commit is
@@ -85,21 +89,24 @@ HISTORICAL_ADRS = frozenset({"docs/adr/ADR-010-what-the-gates-do-not-see.md"})
 # is not in it, or one in it whose bytes differ, stops the extraction. Regenerate with
 # --print-manifest after editing any of them; tests/template fails while it is stale.
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
-    "docs/mutations/reference_task.json": "f7b11316a0bf2e01314778f5f609152f38e96b0bba6bba911f7df687ac67c684",
+    "docs/mutations/reference_task.json": "8294337419db47053dc8584f33c08a6a8f72da63bd7b69a7ccddb25185ee7f22",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "855d42ffa59b5d4cd036fed5873b0dd331a49f94dc9aed58a9e30758665f3adb",
-    "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
-    "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
+    "scripts/extract_reference_vertical.py": "f8824b653cec0b4a569a6d8168c55a6d37ef3eb8a39e526692c261960a56722a",
+    "scripts/run_mutations.py": "2f460e3430bc7f632c63e18ab2d9184ebc2004da4a083f0011e44860e7520893",
+    "tests/template/test_agent_onboarding.py": "1f3b2bd5e4942b20b539332536e257f600eb5f6f68bd99511b6ae60d9251f701",
+    "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
     "tests/template/test_doctor_ai_context.py": "0b5888edd08358fa77147667a6f5f2ebc93942e805ef2f25a8122d7d7c467a4d",
     "tests/template/test_extract_reference_vertical.py": "4cf5059298074fb657eeb7ab2254452c87baebf7adb0bf9f6b7c495d94029cb4",
     "tests/template/test_functional_cleanup.py": "b5a584623d25e38ba207efea37351ca510b576c381393b6ff6fbdb7508a8af54",
+    "tests/template/test_gate_boundaries.py": "e7f914e18b0692a4390185b780ec70fed50b8db5cf4922bb584475c527ef7430",
     "tests/template/test_gate_recipes.py": "12f538fddb03c38fcae5a98517411832939c7f3ae3877c0c15958bd8af4829ba",
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
-    "tests/template/test_previous_release_recipe.py": "cce70b6a7f6618a5e3f2a1005cbf462d74e373bf8e667a53d72ce0dabc3471ef",
+    "tests/template/test_previous_release_recipe.py": "26e55c88e48f7c5348cba772523a8cfa03a89a8492e5ccd6b6fad87aa1c92623",
     "tests/template/test_product_line_count.py": "81c2fe58d852aa1fd3187c8ba13d4d864ba16d5493b80f1173967e3557ef69b0",
+    "tests/template/test_proof.py": "80f75f1616055e69bdbd2ee029540daee7d6d1c13b4095680b2f42fb6a1b05c8",
     "tests/template/test_run_all_tests.py": "d6de51619ee8f7e9b259392f702ef2b8eabddcd5078ee76f7c94b1dbfac34254",
-    "tests/template/test_run_mutations.py": "b1c1b62427fd85ac8841dfc70aee0a050b8af974dafddb26996ee27d5a50c27a",
+    "tests/template/test_run_mutations.py": "84c6f262d2e8d4512fdd7602464afb70d1cdb2164d353f3d52933f6434ba3dfd",
     "tests/template/test_serve_target.py": "1fd192103c84b755ebf7dd18ba4718a4c96cb29e8cc8d93ad37ce1fb8fb28cb1",
     "tests/template/test_skill_texts_match_reality.py": "f75fb440e831728d0ca263d4356ec3e2553f5793667143361d39101f874aa1cd",
     "tests/template/test_subprocess_coverage.py": "6af9488f2017a7051bd1934d809c68dccd62436744959207cc5c2db210653b42",
@@ -116,8 +123,8 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_validate_secrets.py": "3ffd5e701066ac6f47fea7e2fa560c2a80a0adb651bec0a18489db335f0c2674",
     "tests/template/test_validate_test_quality.py": "aec440fbfa42e237c39af516287e558982aba1639ca08569c505ed05e970cce8",
     "tests/template/test_validator_error_contract.py": "54ed48150e64b71c6c2edbbc8d10cab3d5551cefeadec405ad4f23ac8dc14324",
-    "tests/template/test_verify_blocked.py": "6b7172e9d83e0d643919c178a8cca595305d6dc57a80667b28901d2fc6fe96e7",
-    "tests/template/test_verify_reliability.py": "f6278e8c4c8c6fb0ec7f8cbaa811feb081e951436c9d3e8cb218b29e87c92426",
+    "tests/template/test_verify_blocked.py": "0c0c116957b3c7ee851f29b9b060fe64f838c9f3d21878637c4a0414372d3cc2",
+    "tests/template/test_verify_reliability.py": "0cf78fd1ef2ec80d265062f1dda0bb3ee45155b05a673373fd5659b9c14dbb2a",
 }
 
 SAMPLE_REVISIONS = (
@@ -344,12 +351,12 @@ CUT_SHA256: dict[str, str] = {
     "project/domain/ports.py: from project.domain.reference_task import ReferenceTask": "187181b41049f2a8f9f9c630c724547e2ddd8ef9821a44e122247f96aa8f7afc",
     "project/domain/ports.py: # Canonical data-access boundary. Verticals define one of these per aggregate.": "4a181cc39d1b242ea9380bf78f719e602afd6b6cc3a3917a5feb728f42e3a05b",
     "project/infrastructure/persistence/orm_models.py: from datetime import datetime": "dceb2a5582f6c2da0537b89ae0c0c8cb4b180b7b7aeeb7e8f41c7fd697ab7f6b",
-    "project/infrastructure/persistence/orm_models.py: # Alembic reads this metadata; nothing reads the ORM at runtime, because ReferenceTaskRepository speaks raw psycopg. Verticals add their own tables alongside it and delete this one with the rest of the example.": "ac37054fd19d77cc08654e55e4ba5a2938d8f7a25f6d357712e03be906060704",
+    "project/infrastructure/persistence/orm_models.py: # Alembic reads this metadata; nothing reads the ORM at runtime, because ReferenceTaskRepository speaks raw psycopg. Verticals add their own tables alongside it and delete this one with the rest of the example.": "e0fdc614fb9b69d466b554502fff28214b1407e181fb6466673b70acfb3c993d",
     "project/infrastructure/persistence/__init__.py: # writes go through psycopg against the shared pool; reference_task_repository.py is the worked": "65e8404cb3529b13c13657d8c32f2dcf7b38c6de1ac7246f73cf93f25341ba60",
     'docs/agent_rules.md: - **New service.** Create a repository with GitHub’s template action, then run `make bootstrap NAME="Service Name" DOMAIN="What it does" DB=postgres` (or `DB=none`). Bootstrap checks readiness and leaves the result for review.': "39a5ce93e62ce55ad01787cfc13564ea983f82cb97785c0708908287b19a152b",
     ".agents/skills/add-vertical/SKILL.md: # Add Vertical": "ea123ba5901f1bcc464ff4cb4060688b2793f1870dfead15c1b909435f86c289",
     ".github/workflows/ci.yml:   # A project made from this template today: its identity replaced, the reference vertical taken": "55b36f3e5e38d563f0a2630cc6834b7073ebc65d1dc97b3b08730aed7278b550",
-    ".agents/skills/add-vertical/SKILL.md: ## Deleting the reference vertical": "f349a25c3d6c429e031156eb2d38f96ba0d00d26b461e3ae601c55c0c8929380",
+    ".agents/skills/add-vertical/SKILL.md: ## Deleting the reference vertical": "6c9cf15f9a41bba900a9371236ecb26ad92092e19e62c50a8ceccadc5835c6e7",
 }
 
 
@@ -430,29 +437,6 @@ def cut_digests(root: Path) -> dict[str, str]:
         edited[cut.path], taken = result
         digests[_cut_key(cut)] = _text_digest(taken)
     return digests
-
-
-def _tracked_text_files(root: Path) -> list[str]:
-    try:
-        listed = subprocess.run(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-            cwd=root,
-            env=hermetic_env(),
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.split("\n")
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        listed = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()]
-    suffixes = {".py", ".md", ".json", ".toml", ".yml", ".yaml", ".sh", ".txt", ".ini", ".cfg"}
-    return sorted(
-        name
-        for name in listed
-        if name
-        and (root / name).is_file()
-        and (Path(name).suffix in suffixes or Path(name).name == "Makefile")
-        and not name.startswith((".venv/", "logs/"))
-    )
 
 
 # Every file now on disk under TEMPLATE_ONLY including this script, tracked or not, tool leftovers aside:
@@ -781,24 +765,22 @@ def build_plan(root: Path, *, converting: bool = False) -> Plan | str:
     # Plan.generated, never here.
     deleted = set(SAMPLE_SHA256) | {name for name in present if name in TEMPLATE_ONLY_SHA256}
 
-    # Every mention of a moved file now names its copy, so a reference stays one that resolves.
-    # Not in tests: a path there is as often fixture text — a recorded traceback, a log line — as a
-    # reference, and rewriting fixture text changes what the test asserts.
-    for name in _tracked_text_files(root):
-        if (
-            name in deleted
-            or name in HISTORICAL_ADRS
-            or name.startswith((SCAFFOLD, "tests/"))
-            or name in SAMPLE_REVISIONS
-        ):
+    from scripts.sync_agent_docs import build_documents, DroppedSectionError
+
+    try:
+        build_documents(edited["docs/agent_rules.md"])
+    except DroppedSectionError as error:
+        return str(error)
+
+    for name in LIVE_REFERENCES:
+        if not (root / name).is_file():
             continue
         text = edited.get(name, _read(root, name))
         pointed = text
         for path in SAMPLE_SHA256:
-            pointed = pointed.replace(f"{SCAFFOLD}/{path}", "\0").replace(
-                path, f"{SCAFFOLD}/{path}"
+            pointed = re.sub(
+                rf"(?<!{re.escape(SCAFFOLD)}/){re.escape(path)}", f"{SCAFFOLD}/{path}", pointed
             )
-            pointed = pointed.replace("\0", f"{SCAFFOLD}/{path}")
         if pointed != text:
             edited[name] = pointed
 
@@ -821,6 +803,9 @@ def build_plan(root: Path, *, converting: bool = False) -> Plan | str:
     plan.deletes = sorted(deleted)
     plan.generated = generated
     plan.expect = {path: _state(root / path) for path in (*plan.writes, *plan.deletes)}
+    for path in plan.writes:
+        if (root / path).resolve() != root.resolve() / path:
+            return f"Refusing to edit a symbolic link: {path}"
     return plan
 
 
@@ -879,7 +864,7 @@ def apply_plan(root: Path, plan: Plan, *, stage: bool = True) -> list[str]:
     # copy's stale: measured on 2026-09-24.
     env = hermetic_env()
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root), env.get("PYTHONPATH")]))
-    steps = (
+    steps: tuple[list[str], ...] = (
         [
             sys.executable,
             "-m",

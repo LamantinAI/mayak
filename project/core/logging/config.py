@@ -1,6 +1,7 @@
 # FILE: project/core/logging/config.py
 # SUMMARY: Logging configuration compatible with Uvicorn and standard logging dictConfig.
 
+from contextlib import suppress
 import logging
 import logging.config
 import os
@@ -9,6 +10,21 @@ from typing import Any
 
 
 # ==================== CONFIGURATION ====================
+
+
+# logging.Handler.handleError prints the original message and args, bypassing our formatter.
+class _SafeSink:
+    def handleError(self, record: logging.LogRecord) -> None:
+        with suppress(OSError, ValueError):
+            sys.stderr.write(f"[logging] failed to write {record.levelname} record\n")
+
+
+class Console(_SafeSink, logging.StreamHandler):
+    pass
+
+
+class TraceFile(_SafeSink, logging.FileHandler):
+    pass
 
 
 def get_logging_config(
@@ -24,7 +40,7 @@ def get_logging_config(
     handlers: dict[str, Any] = {
         "console": {
             "formatter": "default",
-            "class": "logging.StreamHandler",
+            "class": "project.core.logging.config.Console",
             "stream": "ext://sys.stdout",
             "filters": ["caller_override"],
         },
@@ -33,8 +49,8 @@ def get_logging_config(
 
     if log_file_path:
         handlers["file"] = {
-            "formatter": "default",
-            "class": "logging.FileHandler",
+            "formatter": "trace",
+            "class": "project.core.logging.config.TraceFile",
             "filename": log_file_path,
             "encoding": "utf-8",
             "filters": ["caller_override"],
@@ -50,44 +66,19 @@ def get_logging_config(
             },
         },
         "formatters": {
-            "default": {
-                "()": formatter_cls,
-            },
+            "default": {"()": formatter_cls},
+            "trace": {"()": formatter_cls, "include_content": True},
         },
         "handlers": handlers,
+        # The semantic summary replaces uvicorn's access log.
         "loggers": {
-            # Our application logger
-            "project": {
-                "handlers": active_handlers,
-                "level": level,
-                "propagate": False,
-            },
-            # Intercept Uvicorn root logger
-            "uvicorn": {
-                "handlers": active_handlers,
-                "level": "INFO",
-                "propagate": False,
-            },
-            # Server errors - also in JSON
-            "uvicorn.error": {
-                "level": "INFO",
-                "handlers": active_handlers,
-                "propagate": False,
-            },
-            # Uvicorn's access log is silenced at ERROR because the semantic
-            # middleware emits one request.summary per request, with the same facts plus trace_id,
-            # span counts and token totals. Leaving both on doubles every request line and gives
-            # the agent two records to reconcile.
-            # This sentence was false for a long time and nobody noticed, because nothing checked
-            # it: the request span was not a trace root, so no summary was emitted for any request
-            # and silencing the access log left production with no per-request line at all. It is
-            # true again, and now guarded — see
-            # tests/application/test_request_summary_outcome.py::TestTheRequestSpanBeginsItsOwnTrace.
-            "uvicorn.access": {
-                "handlers": active_handlers,
-                "level": "ERROR",
-                "propagate": False,
-            },
+            name: {"handlers": active_handlers, "level": threshold, "propagate": False}
+            for name, threshold in (
+                ("project", level),
+                ("uvicorn", "INFO"),
+                ("uvicorn.error", "INFO"),
+                ("uvicorn.access", "ERROR"),
+            )
         },
         "root": {
             "handlers": active_handlers,
@@ -121,11 +112,8 @@ def setup_logging(
     logging.captureWarnings(True)
 
     # Filter noisy libraries.
-    logging.getLogger("httpcore").setLevel(logging.WARNING)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    logging.getLogger("openai").setLevel(logging.WARNING)
-    logging.getLogger("grpc._cython.cygrpc").setLevel(logging.WARNING)
-    logging.getLogger("filelock").setLevel(logging.WARNING)
+    for name in ("httpcore", "httpx", "openai", "grpc._cython.cygrpc", "filelock"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
     # Log configuration event.
     try:
@@ -144,6 +132,7 @@ def setup_logging(
         # A logging failure must not stop startup, but it must not be invisible
         # either — this is the one place where the semantic logger itself may be unusable, so the
         # note goes straight to stderr.
-        sys.stderr.write(f"[logging] configuration notice suppressed: {error!r}\n")
+        with suppress(OSError, ValueError):
+            sys.stderr.write(f"[logging] configuration notice suppressed: {type(error).__name__}\n")
 
     return log_config

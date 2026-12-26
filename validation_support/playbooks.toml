@@ -1,0 +1,160 @@
+# Validator guidance. @self runs the declaring validator. The default checks are @self and make quality-gates.
+
+[validate_architecture."arch.application.no_forbidden_import"]
+meaning = "The application layer imported infrastructure code directly, which breaks the runtime_enforced boundary between orchestration and adapters."
+suggested_fix = "Move the dependency boundary into project.domain or inject the implementation through the composition-root wiring flow instead of importing infrastructure."
+read_first = ["AGENTS.md", "scripts/validate_architecture.py", "project/core/composition_root.py"]
+likely_fix_shape = "Replace the infrastructure import with a domain port, DTO boundary, or composition-root-wired dependency."
+stop_widening_condition = "Stop widening once validate_architecture.py passes and the module no longer imports project.infrastructure.*."
+
+[validate_architecture."arch.domain.import_not_allowed"]
+meaning = "A domain module imported something outside its allowlist. The domain may import the Python standard library and project.domain, and nothing else — the rule is a whitelist rather than a list of banned libraries, so anything nobody thought to ban is rejected too."
+suggested_fix = "Keep domain modules framework-free by moving external concerns into project/application or project/infrastructure and depend on ports instead. A domain type that needs to describe something a library models — a chat turn, a tool call — gets its own dataclass here, and the adapter translates."
+read_first = ["AGENTS.md", "project/domain/ports.py", "scripts/validate_architecture.py"]
+likely_fix_shape = "Move the external dependency behind a domain port or relocate the behavior into application or infrastructure."
+stop_widening_condition = "Stop widening once validate_architecture.py passes and the domain module contains no framework or infrastructure imports."
+
+[validate_architecture."arch.infrastructure.no_forbidden_import"]
+meaning = "An infrastructure module imported runtime assembly or launcher code directly, which couples adapters back into the composition-root entrypoint flow."
+suggested_fix = "Keep infrastructure on reusable adapter surfaces. Move wiring logic back into project.core.composition_root, project.core.service_registration, or launcher code instead of importing those modules from infrastructure."
+read_first = ["AGENTS.md", "project/core/composition_root.py", "project/core/service_registration.py", "scripts/validate_architecture.py"]
+likely_fix_shape = "Replace the runtime-assembly import with an injected dependency, typed setting, or a helper that lives outside the composition-root and launcher modules."
+stop_widening_condition = "Stop widening once validate_architecture.py passes and the infrastructure module no longer imports composition-root, service-registration, lifecycle, or launcher modules."
+
+[validate_architecture."arch.syntax_error"]
+meaning = "A Python source file under validation could not be parsed because the file contains a SyntaxError. validate_architecture.py emits this as a structured issue rather than crashing so the agent loop sees a normal rule_id payload."
+suggested_fix = "Open the file at the reported line and repair the syntax. The validator will continue past this file once it parses cleanly; do not widen scope to other modules."
+read_first = ["the file referenced by the issue"]
+likely_fix_shape = "Restore valid Python syntax on the reported line — close brackets, fix indentation, or revert the partial edit that introduced the parse error."
+stop_widening_condition = "Stop widening once the file parses cleanly. Other architecture issues (if any) surface only after the syntax error is resolved."
+checks = ["@self"]
+
+[validate_architecture."arch.read_error"]
+meaning = "A Python source file could not be decoded as UTF-8 by validate_architecture.py. Surfaced as a structured issue so the agent loop can recover."
+suggested_fix = "Re-save the file as UTF-8, or remove the binary content that slipped into a .py path."
+read_first = ["the file referenced by the issue"]
+likely_fix_shape = "Restore valid UTF-8 encoding on the reported file."
+stop_widening_condition = "Stop widening once the file is readable. No other architecture rule applies until the file parses."
+checks = ["@self"]
+
+[validate_dependencies."dependencies.undeclared_import"]
+meaning = "A module under project/ imports a third-party package that is not among the project's declared dependencies. It resolves today only because something else pulled it in transitively — a version bump of that other package can remove it and break the service at import time, with every gate still green."
+suggested_fix = "Add the providing distribution to [project].dependencies in pyproject.toml and re-lock with `uv lock`, or stop importing it from runtime code."
+read_first = ["pyproject.toml", "the file referenced by the issue"]
+likely_fix_shape = "One new entry in [project].dependencies plus a refreshed uv.lock."
+stop_widening_condition = "Stop once every third-party import under project/ maps to a declared dependency."
+checks = ["uv lock", "@self", "make quality-gates"]
+
+[validate_dependencies."dependencies.unresolvable_import"]
+meaning = "A module under project/ imports a top-level name that is neither part of the standard library, nor first-party, nor provided by any installed distribution."
+suggested_fix = "Install and declare the package that provides it, or fix the import if the name is a typo or a leftover from removed code."
+read_first = ["the file referenced by the issue", "pyproject.toml"]
+likely_fix_shape = "Remove the dead import, or add the missing dependency and sync."
+stop_widening_condition = "Stop once the import resolves to an installed distribution."
+checks = ["uv sync --frozen", "@self"]
+
+[validate_endpoint_wiring."endpoint.no_direct_service_import"]
+meaning = "An endpoint imported an application service directly instead of staying on the typed dependency alias surface."
+suggested_fix = "Import DTOs only and route all service access through typed dependency aliases from project/infrastructure/api/dependencies.py."
+read_first = ["AGENTS.md", "project/infrastructure/api/dependencies.py"]
+likely_fix_shape = "Remove the direct service import, add or reuse a typed alias in dependencies.py, and inject that alias into the route signature."
+stop_widening_condition = "Stop widening once validate_endpoint_wiring.py passes and the endpoint imports only DTOs plus typed dependency aliases."
+
+[validate_endpoint_wiring."endpoint.no_depends_without_alias"]
+meaning = "An endpoint used Depends(get_...) directly instead of the canonical Annotated alias."
+suggested_fix = "Replace Depends(get_...) parameters with the matching Annotated alias from project/infrastructure/api/dependencies.py."
+read_first = ["AGENTS.md", "project/infrastructure/api/dependencies.py"]
+likely_fix_shape = "Replace the parameter annotation/default pair with the existing typed alias, or define the missing alias in dependencies.py first."
+stop_widening_condition = "Stop widening once validate_endpoint_wiring.py passes and the route uses a typed dependency alias instead of Depends(get_...)."
+
+[validate_endpoint_wiring."endpoint.no_direct_service_annotation"]
+meaning = "An endpoint parameter is annotated with an application service type directly instead of the typed alias contract."
+suggested_fix = "Use a typed dependency alias instead of annotating the route parameter with the application service type directly."
+read_first = ["AGENTS.md", "project/infrastructure/api/dependencies.py"]
+likely_fix_shape = "Swap the direct service type annotation for the matching Annotated alias from dependencies.py."
+stop_widening_condition = "Stop widening once validate_endpoint_wiring.py passes and the route signature contains only typed dependency aliases for services."
+
+[validate_endpoint_wiring."endpoint.alias_chain_invalid"]
+meaning = "The endpoint uses a typed alias, but the alias -> getter -> service_key chain does not resolve to a known service."
+suggested_fix = "Repair the alias -> getter -> service_key chain in dependencies.py so the route depends on a known service key."
+read_first = ["AGENTS.md", "project/infrastructure/api/dependencies.py"]
+likely_fix_shape = "Align the alias, getter, and service key with the actual service registration in dependencies.py and the composition-root wiring files."
+stop_widening_condition = "Stop widening once validate_endpoint_wiring.py passes and the alias resolves to a registered service key."
+
+[validate_endpoint_wiring."endpoint.no_direct_service_construction"]
+meaning = "The endpoint constructs an application service directly instead of receiving it through typed dependency aliases and composition-root wiring."
+suggested_fix = "Keep endpoint wiring thin and use typed dependency aliases instead of direct service construction."
+read_first = ["AGENTS.md", "project/infrastructure/api/dependencies.py"]
+likely_fix_shape = "Move service construction into composition-root wiring and inject the resolved service through a typed alias."
+stop_widening_condition = "Stop widening once validate_endpoint_wiring.py passes and the endpoint contains no direct application service construction."
+
+[validate_endpoint_wiring."endpoint.router_not_registered"]
+meaning = "An endpoint module declares an APIRouter with route handlers, but that router is never included in project/infrastructure/api/router_registration.py, so every route on it is unreachable at runtime while all gates still pass."
+suggested_fix = "Import the router in project/infrastructure/api/router_registration.py and add an app.include_router(...) call for it inside include_application_routers()."
+read_first = ["project/infrastructure/api/router_registration.py", "AGENTS.md"]
+likely_fix_shape = "Add one import line and one app.include_router(<router>) call in include_application_routers()."
+stop_widening_condition = "Stop widening once validate_endpoint_wiring.py passes and the route answers through the assembled FastAPI application."
+
+[validate_endpoint_wiring."endpoint.wiring_chain_broken"]
+meaning = "dependencies.py declares an alias whose getter it does not define, or a getter returning a service key that neither composition_root.py nor service_registration.py registers. Reported even when no route uses the alias yet: the first one to use it would fail at request time."
+suggested_fix = "Make each link resolve: the alias's Depends(...) names a getter defined in dependencies.py, and the getter's key is one a registry dict carries."
+read_first = ["project/infrastructure/api/dependencies.py", "project/core/service_registration.py"]
+likely_fix_shape = "Fix the key string in the getter's _get_service(request, key, Type) call, or add the service under that key in the registry dict."
+stop_widening_condition = "Stop widening once every alias in dependencies.py resolves to a registered key."
+
+[validate_endpoint_wiring."endpoint.router_module_missing"]
+meaning = "router_registration.py imports an endpoint module that does not exist, so the application fails to import at startup."
+suggested_fix = "Restore the endpoint module or remove its import and include_router call from project/infrastructure/api/router_registration.py."
+read_first = ["project/infrastructure/api/router_registration.py"]
+likely_fix_shape = "Point the import at the module's real name, or delete both lines."
+stop_widening_condition = "Stop widening once every endpoint module router_registration.py imports exists."
+
+[validate_endpoint_wiring."endpoint.syntax_error"]
+meaning = "An endpoint or wiring module could not be parsed because it contains a SyntaxError. Surfaced as a structured issue so the agent loop sees a normal rule_id payload."
+suggested_fix = "Open the endpoint module at the reported line and repair the syntax. Other endpoint-wiring rules apply only after parsing succeeds."
+read_first = ["the file referenced by the issue"]
+likely_fix_shape = "Restore valid Python syntax on the reported line."
+stop_widening_condition = "Stop widening once the endpoint file parses cleanly."
+checks = ["@self"]
+
+[validate_endpoint_wiring."endpoint.read_error"]
+meaning = "An endpoint module could not be decoded as UTF-8 by validate_endpoint_wiring.py."
+suggested_fix = "Re-save the file as UTF-8."
+read_first = ["the file referenced by the issue"]
+likely_fix_shape = "Restore valid UTF-8 encoding."
+stop_widening_condition = "Stop widening once the file is readable."
+checks = ["@self"]
+
+[validate_runtime_ownership."runtime_ownership.env_access_restricted"]
+meaning = "Direct os.getenv or os.environ access escaped the approved configuration zones."
+read_first = ["AGENTS.md", "project/core/config.py", "scripts/validate_runtime_ownership.py"]
+likely_fix_shape = "Move the env read into project.core.config* or an explicit allowlist module and flow the value through typed settings instead of reading it in runtime logic."
+stop_widening_condition = "Stop widening once validate_runtime_ownership.py passes and the env access lives in an approved configuration path."
+
+[validate_runtime_ownership."runtime_ownership.app_state_services_write_restricted"]
+meaning = "A module outside the canonical runtime wiring path assigned app.state.services."
+read_first = ["AGENTS.md", "project/core/composition_root.py", "scripts/validate_runtime_ownership.py"]
+likely_fix_shape = "Move the app.state.services assignment back into the composition root or test fixture path instead of mutating it in runtime leaf modules."
+stop_widening_condition = "Stop widening once app.state.services is assigned only in the canonical wiring path or tests."
+
+[validate_runtime_ownership."runtime_ownership.shared_resource_creation_restricted"]
+meaning = "A shared long-lived runtime resource was created outside the canonical wiring or lifecycle path."
+read_first = ["AGENTS.md", "project/core/composition_root.py", "project/core/lifecycle.py", "scripts/validate_runtime_ownership.py"]
+likely_fix_shape = "Create the shared resource in the composition root or lifecycle manager and inject it through the existing wiring flow instead of constructing it in endpoints or services."
+stop_widening_condition = "Stop widening once shared resource construction occurs only in canonical runtime ownership files or tests."
+
+[validate_runtime_ownership."runtime_ownership.syntax_error"]
+meaning = "A Python source file under runtime-ownership scan could not be parsed because it contains a SyntaxError. Surfaced as a structured issue so the agent loop sees a normal rule_id payload."
+suggested_fix = "Open the file at the reported line and repair the syntax. Other runtime-ownership rules apply only after parsing succeeds."
+read_first = ["the file referenced by the issue"]
+likely_fix_shape = "Restore valid Python syntax on the reported line."
+stop_widening_condition = "Stop widening once the file parses cleanly."
+checks = ["@self"]
+
+[validate_runtime_ownership."runtime_ownership.read_error"]
+meaning = "A Python source file could not be decoded as UTF-8 by validate_runtime_ownership.py."
+suggested_fix = "Re-save the file as UTF-8."
+read_first = ["the file referenced by the issue"]
+likely_fix_shape = "Restore valid UTF-8 encoding."
+stop_widening_condition = "Stop widening once the file is readable."
+checks = ["@self"]

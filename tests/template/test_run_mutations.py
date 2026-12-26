@@ -617,3 +617,35 @@ def test_local_only_cleanup_distinguishes_daemon_loss(
     errors = run_mutations._cleanup_clone(root, clone, {}, online_at_start)
     assert bool(errors) == online_at_start
     assert not root.exists()
+
+
+def test_cleanup_targets_the_actual_functional_project() -> None:
+    root = run_mutations.ROOT_DIR
+    observed = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "from scripts.run_all_tests import functional_compose_project; print(functional_compose_project())",
+        ],
+        env=run_mutations._clone_env(root),
+        cwd=root,
+        text=True,
+    )
+    assert observed.strip() == run_mutations._clone_compose_projects(root)[1]
+
+
+def test_mutations_can_copy_a_shallow_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_fake_repo(tmp_path, monkeypatch, {"code.py": b"x = 1\n"})
+    _git_cmd(repo, "commit", "-qm", "second", "--allow-empty")
+    source = tmp_path / "shallow"
+    _git_cmd(repo, "clone", "--no-local", "--depth=1", str(repo), str(source))
+    assert _git_cmd(source, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+    head = _git_cmd(source, "rev-parse", "HEAD").stdout.strip()
+    root, clone = run_mutations._create_isolated_clone(source, head)
+    try:
+        assert (clone / "code.py").read_bytes() == b"x = 1\n"
+        assert _git_cmd(clone, "rev-parse", "HEAD").stdout.strip() == head
+    finally:
+        assert not run_mutations._cleanup_clone(root, clone, {}, False)

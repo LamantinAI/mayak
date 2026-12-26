@@ -160,6 +160,8 @@ class TestPrependTraceSummarySafety:
             "except OSError as exc:\n"
             "    print(f'ERRNO={exc.errno}')\n"
             "    sys.exit(0)\n"
+            "finally:\n"
+            "    resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))\n"
             "sys.exit(1)\n"
         )
         proc = subprocess.run(
@@ -231,3 +233,12 @@ class TestPrependTraceSummarySafety:
         assert _sha256(log_file.read_bytes()) == before_hash
         assert [p.name for p in tmp_path.iterdir()] == ["run.ndjson"]
         assert prepend_trace_summary(str(log_file)) is True
+
+
+def test_bad_event_does_not_hide_good_trace(tmp_path: Path) -> None:
+    path = tmp_path / "trace.ndjson"
+    bad = '{"trace_id":"t1","event_id":null}\n'
+    original = (bad + "".join(_trace({"outcome": "ok"})) + bad).encode()
+    path.write_bytes(original)
+    assert prepend_trace_summary(str(path))
+    assert path.read_bytes().endswith(original)

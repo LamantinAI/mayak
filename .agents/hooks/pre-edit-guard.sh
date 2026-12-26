@@ -48,11 +48,11 @@ if direct:
 command = tool_input.get("command") or ""
 if isinstance(command, list):
     command = " ".join(str(part) for part in command)
-for line in re.findall(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", command, re.M):
+for line in re.findall(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$", command, re.M):
     print(line.strip())
 ' 2>/dev/null
     elif command -v jq >/dev/null 2>&1; then
-        printf '%s' "$payload" | jq -r '.tool_input.file_path // empty' 2>/dev/null
+        printf '%s' "$payload" | jq -r '.tool_input | (.file_path // empty), ((.command // "") | if type == "array" then join(" ") else . end | split("\n")[] | capture("^\\*\\*\\* (?:(?:Add|Update|Delete) File|Move to): (?<path>.+)$").path)'  2>/dev/null
     fi
 }
 

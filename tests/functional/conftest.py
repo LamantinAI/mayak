@@ -229,11 +229,15 @@ def _functional_rel_file(rootpath: Path, nodeid: str) -> str:
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     rootpath = Path(terminalreporter.config.rootpath)
     stats = terminalreporter.stats
-    passed = {r.nodeid for r in stats.get("passed", ()) if getattr(r, "when", None) == "call"}
+    passed = {
+        r.nodeid for key in ("passed", "xpassed") for r in stats.get(key, ()) if r.when == "call"
+    }
     failed = {r.nodeid for key in ("failed", "error") for r in stats.get(key, ())}
-    skipped = {r.nodeid for r in stats.get("skipped", ())} - passed - failed
+    skipped = (
+        {r.nodeid for key in ("skipped", "xfailed") for r in stats.get(key, ())} - passed - failed
+    )
     deselected = [item.nodeid for item in stats.get("deselected", ())]
-    executed = passed | failed
+    executed = passed | {r.nodeid for r in stats.get("failed", ()) if r.when == "call"}
     prod_exec = {n for n in executed if _functional_rel_file(rootpath, n) not in _CORE_E2E_FILES}
     prod_skip = {n for n in skipped if _functional_rel_file(rootpath, n) not in _CORE_E2E_FILES}
     prod_desel = [n for n in deselected if _functional_rel_file(rootpath, n) not in _CORE_E2E_FILES]

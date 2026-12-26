@@ -12,7 +12,7 @@ from collections.abc import Collection, Mapping
 from typing import Any
 
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 from pydantic_core import ErrorDetails
 
 from project.core.logging import get_logger
@@ -74,8 +74,18 @@ async def run_tool(
             # bind_tools (llm_service.py) already refuses this; defense in depth.
             raise TypeError(f"Tool {tool.name!r} needs a Pydantic argument schema")
         if isinstance(schema, type) and issubclass(schema, BaseModel):
+            # LangChain publishes field names and revalidates the input inside ainvoke.
+            # Adapt both validation passes without altering a shared tool or its model.
+            aliased = any(field.alias for field in schema.model_fields.values())
+            if aliased:
+                schema = create_model(
+                    schema.__name__, __base__=schema, __config__=ConfigDict(validate_by_name=True)
+                )
+                tool = tool.model_copy(update={"args_schema": schema})
             try:
-                schema.model_validate(dict(arguments))
+                parsed = schema.model_validate(dict(arguments))
+                if aliased:
+                    arguments = {k: getattr(parsed, k) for k in parsed.model_fields_set}
             except ValidationError as error:
                 problems = "; ".join(
                     _problem(item) for item in error.errors(include_input=False, include_url=False)

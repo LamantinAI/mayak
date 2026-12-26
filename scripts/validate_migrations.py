@@ -548,8 +548,7 @@ def _build_commands() -> list[MigrationCommand]:
 
 # Print a stable progress line for the current migration validation step.
 def _emit(message: str) -> None:
-    sys.stdout.write(f"[validate_migrations] {message}\n")
-    sys.stdout.flush()
+    print(f"[validate_migrations] {message}", flush=True)
 
 
 # Map an Alembic command name to the corresponding rule_id when it fails.
@@ -607,7 +606,11 @@ _STDERR_TAIL_LIMIT = 1000
 # Execute one Alembic validation step and fail fast on non-zero exit codes.
 # subprocess.CalledProcessError: When the Alembic subprocess exits with a non-zero status. exc.stderr carries Alembic's stderr output (text mode).
 def _run_command(command: MigrationCommand) -> None:
-    _emit(f"running {command.name}: {' '.join(command.argv)}")
+    print(
+        f"[validate_migrations] running {command.name}: {' '.join(command.argv)}",
+        file=sys.stderr,
+        flush=True,
+    )
     subprocess.run(
         command.argv,
         cwd=ROOT_DIR,

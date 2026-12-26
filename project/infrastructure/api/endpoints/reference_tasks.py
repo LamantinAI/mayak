@@ -18,12 +18,15 @@ from project.application.reference_task_dtos import (
 from project.application.reference_task_service import UNCHANGED
 from project.domain.reference_task import DEFAULT_STATUS
 from project.infrastructure.api.dependencies import ReferenceTaskServiceDep
+from project.infrastructure.api.exception_handlers import ErrorEnvelope
 
 # Registered in router_registration.py only when the service exists — see the comment there.
 reference_tasks_router = APIRouter(prefix="/reference-tasks", tags=["reference-tasks"])
 
 
-@reference_tasks_router.post("", status_code=http_status.HTTP_201_CREATED)
+@reference_tasks_router.post(
+    "", status_code=http_status.HTTP_201_CREATED, responses={409: {"model": ErrorEnvelope}}
+)
 async def create_reference_task(
     payload: ReferenceTaskCreateRequest, service: ReferenceTaskServiceDep
 ) -> ReferenceTaskResponse:
@@ -31,14 +34,16 @@ async def create_reference_task(
     return ReferenceTaskResponse.from_domain(task)
 
 
-@reference_tasks_router.get("/{task_id}")
+@reference_tasks_router.get("/{task_id}", responses={404: {"model": ErrorEnvelope}})
 async def get_reference_task(
     task_id: str, service: ReferenceTaskServiceDep
 ) -> ReferenceTaskResponse:
     return ReferenceTaskResponse.from_domain(await service.get_task(task_id))
 
 
-@reference_tasks_router.patch("/{task_id}")
+@reference_tasks_router.patch(
+    "/{task_id}", responses={404: {"model": ErrorEnvelope}, 409: {"model": ErrorEnvelope}}
+)
 async def update_reference_task(
     task_id: str, payload: ReferenceTaskUpdateRequest, service: ReferenceTaskServiceDep
 ) -> ReferenceTaskResponse:

@@ -355,3 +355,39 @@ class TestMockModeSurvivesTheOperatorsEnvironment:
 
         assert from_environment.agent.llm_mode == "mock"
         assert service.is_mock_mode() is True
+
+
+@pytest.mark.parametrize("reply", ["assistant", "user", "error", "empty", "html"])
+async def test_probe_validates_completion_and_shares_result(reply: str) -> None:
+    import asyncio
+    import httpx
+    from langchain_openai import ChatOpenAI
+    from pydantic import SecretStr
+
+    service = TestLiveReadinessBranches()._live_service("probe")
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if reply == "html":
+            return httpx.Response(200, text="no json")
+        if reply == "error":
+            return httpx.Response(200, json={"error": {"message": "refused"}})
+        choice = {"index": 0, "finish_reason": "stop", "message": {"role": reply, "content": "ok"}}
+        return httpx.Response(
+            200, json={"id": "r", "model": "test", "choices": [] if reply == "empty" else [choice]}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        service._llm = ChatOpenAI(
+            model="test",
+            api_key=SecretStr("dummy"),
+            base_url="https://provider.invalid/v1",
+            max_retries=0,
+            http_async_client=http,
+        )
+        results = await asyncio.gather(*(service.check_readiness() for _ in range(5)))
+    assert len(requests) == 1
+    assert {item["status"] for item in results} == {
+        "healthy" if reply == "assistant" else "unhealthy"
+    }

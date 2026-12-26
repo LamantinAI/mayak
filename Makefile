@@ -5,19 +5,8 @@ UV := $(shell command -v uv 2>/dev/null || echo /opt/homebrew/bin/uv)
 
 PYTHON_SOURCES = project tests validation_support scripts
 
-# What mypy checks: every source root, every test suite, and alembic. Two entries are not
-# directories. tests/functional is a second import root (pytest runs it with its own rootdir) and
-# the one suite no local gate executes — `make test` skips it and `make test-e2e` needs Docker;
-# type errors there used to surface twenty minutes into an e2e run. tests/conftest.py is listed so
-# that reaching it does not depend on an import existing: mypy does follow it in from
-# tests/application, which imports it, but not from tests/infrastructure, which does not —
-# measured both ways. A project that drops the tests/application imports would otherwise stop
-# checking its own fixtures without noticing.
-#
-# Running a test does not check an annotation. `adapter: SomePort = _Fake()` is an assertion no
-# interpreter evaluates and no Protocol enforces at runtime, so a fake whose signature had drifted
-# from LLMPort kept a green test that proved nothing.
-MYPY_TARGETS = project scripts validation_support alembic tests/functional tests/application tests/infrastructure tests/integration tests/db tests/support tests/conftest.py $(wildcard tests/template)
+# tests/functional has its own import root in mypy_path. Discover all new suites like pytest.
+MYPY_TARGETS = $(PYTHON_SOURCES) alembic
 
 # Does this project use a relational store? Asked through the same reader the migration gate
 # uses (scripts/validate_migrations.py::postgres_is_enabled), so there is one implementation of
@@ -84,6 +73,7 @@ init-project: ## Scaffolding | Install dependencies and create .env (idempotent:
 	@if [ -f scripts/extract_reference_vertical.py ]; then \
 		$(UV) run python scripts/extract_reference_vertical.py $(EXTRACT_FLAGS); \
 	fi
+	@if [ "$(EXTRACT_FLAGS)" = "--no-stage" ]; then $(UV) run python scripts/sync_agent_docs.py --check; fi
 	@if [ "$(VERIFY)" = "1" ]; then \
 		$(MAKE) quality-gates; \
 	fi
@@ -498,13 +488,6 @@ format-trace: ## Reading a running service | Render a local NDJSON file: ARGS="<
 # they are not interchangeable: `$(SMOKE_PROJECT)` (ephemeral, torn down by `make smoke` itself),
 # `$(WORKTREE_PROJECT)` (what `db-up-worktree` starts the database under), and Compose's own
 # directory-derived default (what a bare `docker compose up -d` from README uses).
-# The default here is the worktree's, because that is where the app actually runs once a checkout
-# has a worktree database: measured in the field, two agents each built a project on this
-# template and both ended up with `wt-<checkout>-<digest>-app-1`, having extended
-# `db-up-worktree`'s own `-p` to the whole stack. Without any `-p`, `docker compose logs` falls
-# back to the directory-derived name — the exact collision `db-up-worktree`'s comment documents
-# for `up`: two worktrees agree on one name, so this read whichever project owned it, another
-# checkout's container or nothing at all, silently.
 # By default select the same Compose project as a plain up. Use LOGS_PROJECT for a custom -p.
 LOGS_PROJECT ?=
 LOGS_COMPOSE = docker compose $(if $(LOGS_PROJECT),-p "$(LOGS_PROJECT)")

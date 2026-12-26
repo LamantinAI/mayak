@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from validation_support.rendering import render_json
-from validation_support.validator_contract import build_validator_issue_payload
+from validation_support.validator_contract import build_validator_issue_payload, read_playbooks
 
 
 # Absolute repository root used by the validator entrypoint.
@@ -33,254 +33,7 @@ DEPENDENCIES_RELATIVE_PATH = Path("project/infrastructure/api/dependencies.py")
 
 _ENDPOINTS_PACKAGE = "project.infrastructure.api.endpoints."
 
-_ENDPOINT_RULE_PLAYBOOKS = {
-    "endpoint.no_direct_service_import": {
-        "meaning": (
-            "An endpoint imported an application service directly instead of staying on the "
-            "typed dependency alias surface."
-        ),
-        "suggested_fix": (
-            "Import DTOs only and route all service access through typed dependency aliases "
-            "from project/infrastructure/api/dependencies.py."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/infrastructure/api/dependencies.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": (
-            "Remove the direct service import, add or reuse a typed alias in dependencies.py, "
-            "and inject that alias into the route signature."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_endpoint_wiring.py passes and the endpoint imports "
-            "only DTOs plus typed dependency aliases."
-        ),
-    },
-    "endpoint.no_depends_without_alias": {
-        "meaning": (
-            "An endpoint used Depends(get_...) directly instead of the canonical Annotated alias."
-        ),
-        "suggested_fix": (
-            "Replace Depends(get_...) parameters with the matching Annotated alias from "
-            "project/infrastructure/api/dependencies.py."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/infrastructure/api/dependencies.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": (
-            "Replace the parameter annotation/default pair with the existing typed alias, or "
-            "define the missing alias in dependencies.py first."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_endpoint_wiring.py passes and the route uses a typed "
-            "dependency alias instead of Depends(get_...)."
-        ),
-    },
-    "endpoint.no_direct_service_annotation": {
-        "meaning": (
-            "An endpoint parameter is annotated with an application service type directly "
-            "instead of the typed alias contract."
-        ),
-        "suggested_fix": (
-            "Use a typed dependency alias instead of annotating the route parameter with the "
-            "application service type directly."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/infrastructure/api/dependencies.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": (
-            "Swap the direct service type annotation for the matching Annotated alias from "
-            "dependencies.py."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_endpoint_wiring.py passes and the route signature "
-            "contains only typed dependency aliases for services."
-        ),
-    },
-    "endpoint.alias_chain_invalid": {
-        "meaning": (
-            "The endpoint uses a typed alias, but the alias -> getter -> service_key chain "
-            "does not resolve to a known service."
-        ),
-        "suggested_fix": (
-            "Repair the alias -> getter -> service_key chain in dependencies.py so the route "
-            "depends on a known service key."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/infrastructure/api/dependencies.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": (
-            "Align the alias, getter, and service key with the actual service registration in "
-            "dependencies.py and the composition-root wiring files."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_endpoint_wiring.py passes and the alias resolves to a "
-            "registered service key."
-        ),
-    },
-    "endpoint.no_direct_service_construction": {
-        "meaning": (
-            "The endpoint constructs an application service directly instead of receiving it "
-            "through typed dependency aliases and composition-root wiring."
-        ),
-        "suggested_fix": (
-            "Keep endpoint wiring thin and use typed dependency aliases instead of direct "
-            "service construction."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/infrastructure/api/dependencies.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": (
-            "Move service construction into composition-root wiring and inject the resolved "
-            "service through a typed alias."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_endpoint_wiring.py passes and the endpoint contains "
-            "no direct application service construction."
-        ),
-    },
-    "endpoint.router_not_registered": {
-        "meaning": (
-            "An endpoint module declares an APIRouter with route handlers, but that router is "
-            "never included in project/infrastructure/api/router_registration.py, so every "
-            "route on it is unreachable at runtime while all gates still pass."
-        ),
-        "suggested_fix": (
-            "Import the router in project/infrastructure/api/router_registration.py and add an "
-            "app.include_router(...) call for it inside include_application_routers()."
-        ),
-        "read_first": [
-            "project/infrastructure/api/router_registration.py",
-            "AGENTS.md",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": (
-            "Add one import line and one app.include_router(<router>) call in "
-            "include_application_routers()."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_endpoint_wiring.py passes and the route answers "
-            "through the assembled FastAPI application."
-        ),
-    },
-    "endpoint.wiring_chain_broken": {
-        "meaning": (
-            "dependencies.py declares an alias whose getter it does not define, or a getter "
-            "returning a service key that neither composition_root.py nor service_registration.py "
-            "registers. Reported even when no route uses the alias yet: the first one to use it "
-            "would fail at request time."
-        ),
-        "suggested_fix": (
-            "Make each link resolve: the alias's Depends(...) names a getter defined in "
-            "dependencies.py, and the getter's key is one a registry dict carries."
-        ),
-        "read_first": [
-            "project/infrastructure/api/dependencies.py",
-            "project/core/service_registration.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": (
-            "Fix the key string in the getter's _get_service(request, key, Type) call, or add "
-            "the service under that key in the registry dict."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once every alias in dependencies.py resolves to a registered key."
-        ),
-    },
-    "endpoint.router_module_missing": {
-        "meaning": (
-            "router_registration.py imports an endpoint module that does not exist, so the "
-            "application fails to import at startup."
-        ),
-        "suggested_fix": (
-            "Restore the endpoint module or remove its import and include_router call from "
-            "project/infrastructure/api/router_registration.py."
-        ),
-        "read_first": [
-            "project/infrastructure/api/router_registration.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": "Point the import at the module's real name, or delete both lines.",
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once every endpoint module router_registration.py imports exists."
-        ),
-    },
-    "endpoint.syntax_error": {
-        "meaning": (
-            "An endpoint or wiring module could not be parsed because it contains a SyntaxError. "
-            "Surfaced as a structured issue so the agent loop sees a normal rule_id payload."
-        ),
-        "suggested_fix": (
-            "Open the endpoint module at the reported line and repair the syntax. Other "
-            "endpoint-wiring rules apply only after parsing succeeds."
-        ),
-        "read_first": [
-            "the file referenced by the issue",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": ("Restore valid Python syntax on the reported line."),
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-        ],
-        "stop_widening_condition": ("Stop widening once the endpoint file parses cleanly."),
-    },
-    "endpoint.read_error": {
-        "meaning": (
-            "An endpoint module could not be decoded as UTF-8 by validate_endpoint_wiring.py."
-        ),
-        "suggested_fix": ("Re-save the file as UTF-8."),
-        "read_first": [
-            "the file referenced by the issue",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_endpoint_wiring.py",
-        "likely_fix_shape": ("Restore valid UTF-8 encoding."),
-        "next_checks": [
-            "uv run python scripts/validate_endpoint_wiring.py",
-        ],
-        "stop_widening_condition": ("Stop widening once the file is readable."),
-    },
-}
+_ENDPOINT_RULE_PLAYBOOKS = read_playbooks(__file__)
 
 
 # Structured representation of a single endpoint-wiring contract violation.
@@ -577,15 +330,21 @@ def _chain_issues(repo_root: Path, facts: WiringFacts) -> list[EndpointWiringIss
 # Returns: Router variable names mapped to their 1-based assignment lines.
 def _router_definitions(tree: ast.AST) -> dict[str, int]:
     routers: dict[str, int] = {}
+    target: ast.expr
     for node in getattr(tree, "body", []):
-        if not isinstance(node, ast.Assign):
+        if isinstance(node, ast.AnnAssign):
+            target = node.target
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        else:
             continue
-        if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
-            continue
-        if not isinstance(node.value, ast.Call):
-            continue
-        if isinstance(node.value.func, ast.Name) and node.value.func.id == "APIRouter":
-            routers[node.targets[0].id] = node.lineno
+        if (
+            isinstance(target, ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "APIRouter"
+        ):
+            routers[target.id] = node.lineno
     return routers
 
 
@@ -611,7 +370,7 @@ def collect_registered_router_qualnames(repo_root: Path) -> set[str]:
         func = node.func
         if not isinstance(func, ast.Attribute) or func.attr != "include_router":
             continue
-        for argument in node.args:
+        for argument in [*node.args[:1], *(kw.value for kw in node.keywords if kw.arg == "router")]:
             if isinstance(argument, ast.Name):
                 registered.add(import_map.get(argument.id, argument.id))
             elif isinstance(argument, ast.Attribute) and isinstance(argument.value, ast.Name):
@@ -671,18 +430,9 @@ def _is_depends_call(node: ast.AST | None) -> bool:
 # Return the shared remediation playbook for a stable endpoint-wiring rule ID.
 # Returns: Remediation metadata or None when the rule is unknown.
 def get_endpoint_rule_playbook(rule_id: str) -> dict[str, object] | None:
-    playbook = _ENDPOINT_RULE_PLAYBOOKS.get(rule_id)
-    if playbook is None:
-        return None
-    return {
-        "meaning": playbook["meaning"],
-        "suggested_fix": playbook["suggested_fix"],
-        "read_first": list(playbook["read_first"]),
-        "smallest_command_to_rerun": playbook["smallest_command_to_rerun"],
-        "likely_fix_shape": playbook["likely_fix_shape"],
-        "next_checks": list(playbook["next_checks"]),
-        "stop_widening_condition": playbook["stop_widening_condition"],
-    }
+    from copy import deepcopy
+
+    return deepcopy(_ENDPOINT_RULE_PLAYBOOKS.get(rule_id))
 
 
 # Convert an endpoint-wiring issue into a JSON-serializable remediation payload.

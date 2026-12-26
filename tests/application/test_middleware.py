@@ -271,3 +271,28 @@ class TestAnUnhandledExceptionStillUnwindsCleanly:
 
         assert response.status_code == 500
         assert get_trace_id() is None
+
+
+@pytest.mark.parametrize("sampled", [True, False])
+@pytest.mark.parametrize(("size", "status"), [(0, 200), (9, 413)])
+async def test_liveness_sampling_only_controls_logging(
+    sampled: bool, size: int, status: int
+) -> None:
+    from project.infrastructure.api.middleware import AILoggingMiddleware
+
+    app = FastAPI()
+
+    @app.get("/health/")
+    def live() -> bool:
+        return True
+
+    transport = ASGITransport(app=AILoggingMiddleware(app, max_body_bytes=8))
+    with patch(
+        "project.infrastructure.api.middleware.should_sample_health_check", return_value=sampled
+    ):
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.request(
+                "GET", "/health/", content=b"x" * size, headers={"X-Request-ID": "0123456789abcdef"}
+            )
+    assert response.status_code == status
+    assert response.headers["x-request-id"] == "0123456789abcdef"

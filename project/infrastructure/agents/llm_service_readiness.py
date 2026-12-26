@@ -6,7 +6,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING, Any, Protocol
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from project.core.config import Settings
 from project.core.logging import SemanticLogger
@@ -99,16 +99,11 @@ class LLMServiceReadinessMixin:
         llm = self.get_llm()
         if llm is None:
             raise ExternalServiceError("LLM provider client is not initialized")
-        async_client = getattr(llm, "async_client", None)
-        if async_client is not None and hasattr(async_client, "create"):
-            await async_client.create(
-                model=self._settings.llm.model,
-                messages=[{"role": "user", "content": "Reply with OK."}],
-                max_tokens=1,
-            )
-            return
-
-        await llm.ainvoke([HumanMessage(content="Reply with OK.")])
+        # Decode through the same provider adapter as a normal call. A 200 can carry
+        # an error object, an empty choices list or a message from the wrong role.
+        response = await llm.ainvoke([HumanMessage(content="Reply with OK.")], max_tokens=1)
+        if not isinstance(response, AIMessage):
+            raise ExternalServiceError("Unexpected provider response")
 
     async def check_readiness(
         self: _LLMServiceReadinessContract,

@@ -38,6 +38,8 @@ from typing import Any, Mapping, Sequence
 
 # Repository root, derived from this file's location in scripts/.
 ROOT_DIR = Path(__file__).resolve().parent.parent
+# The clone runner and its fallback teardown must agree even after an interrupted tier.
+_E2E_RUN_ID = uuid.uuid4().hex[:12]
 
 # The reference vertical's defect catalogue.
 DEFAULT_CATALOGUE = ROOT_DIR / "docs" / "mutations" / "reference_task.json"
@@ -176,6 +178,7 @@ def _clone_env(clone_dir: Path) -> dict[str, str]:
     if "PATH" in env:
         env["PATH"] = _strip_path_entry(env["PATH"], ROOT_DIR / ".venv" / "bin")
     # Avoid timestamp-based .pyc reuse for same-size changes within one second.
+    env["MAYAK_E2E_RUN_ID"] = _E2E_RUN_ID
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env.pop("PYTHONPYCACHEPREFIX", None)
     env.pop("UV_COMPILE_BYTECODE", None)
@@ -445,6 +448,8 @@ def _create_isolated_clone(source: Path, head: str) -> tuple[Path, Path]:
                 "-c",
                 "protocol.file.allow=always",
                 "fetch",
+                # A shallow source can return success but reject HEAD in a new destination.
+                "--update-shallow",
                 "--no-tags",
                 "--quiet",
                 str(source),
@@ -530,7 +535,7 @@ def _prepare_clone_environment(
 
 def _clone_compose_projects(clone_dir: Path) -> tuple[str, str]:
     digest = zlib.crc32(str(clone_dir.resolve()).encode("utf-8"))
-    return f"test-db-{digest}", f"functional-{digest}"
+    return f"test-db-{digest}", f"functional-{digest}-{_E2E_RUN_ID}"
 
 
 def _teardown_compose_stack(

@@ -14,15 +14,19 @@ fi
 
 # The gate checks the working tree; git commits the index. A Python file staged and then edited
 # again is two files — the gate would pass one and the commit carry the other — so it is refused.
-partial=""
-for file in $(git diff --cached --name-only --diff-filter=ACMR -- '*.py'); do
-  git diff --quiet -- "$file" || partial="$partial $file"
-done
-if [ -n "$partial" ]; then
-  echo "ERROR: staged Python changed again after staging — stage all of it or none:"
-  for file in $partial; do echo "  $file"; done
-  exit 1
-fi
+python3 - <<'PYTHON'
+import os, subprocess
+
+def paths(*args):
+    return set(subprocess.check_output(["git", "diff", *args, "-z", "--name-only", "--", "*.py"]).split(b"\0")) - {b""}
+
+partial = paths("--cached", "--diff-filter=ACMR") & paths()
+if partial:
+    print("ERROR: staged Python changed again after staging — stage all of it or none:")
+    for name in sorted(partial):
+        print(" ", os.fsdecode(name))
+    raise SystemExit(1)
+PYTHON
 
 # Run the shared golden-path verification. `make quality-gates` refreshes the generated artifacts
 # itself (`refresh-generated-unless-strict`, since this hook does not set STRICT_GENERATED) before

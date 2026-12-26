@@ -227,7 +227,7 @@ def _mark_standalone_strings(tree: ast.AST, lines: list[str], labels: list[str])
         # quotes is tolerated because the comment already has its own label.
         if not _prefix_is_blank(lines, node.lineno, node.col_offset):
             continue
-        tail = lines[end_lineno - 1][end_col_offset:].strip()
+        tail = lines[end_lineno - 1].encode()[end_col_offset:].decode().strip()
         if tail and not tail.startswith("#"):
             continue
         for row in range(node.lineno, end_lineno + 1):

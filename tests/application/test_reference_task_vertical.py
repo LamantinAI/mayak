@@ -252,3 +252,14 @@ def test_update_dto_exclude_unset_preserves_patch_semantics() -> None:
         "title": None,
         "status": None,
     }
+
+
+def test_patch_schema_matches_nullability_and_failures(fastapi_app: FastAPI) -> None:
+    api = fastapi_app.openapi()
+    patch = api["components"]["schemas"]["ReferenceTaskUpdateRequest"]
+    assert not patch.get("required")
+    for field in ("title", "status"):
+        assert patch["properties"][field]["type"] == "string"
+    assert {"type": "null"} in patch["properties"]["details"]["anyOf"]
+    responses = api["paths"]["/reference-tasks/{task_id}"]["patch"]["responses"]
+    assert {"404", "409", "422"} <= responses.keys()

@@ -38,6 +38,10 @@ def _message(record: logging.LogRecord) -> str:
 
 
 class NDJSONFormatter(logging.Formatter):
+    def __init__(self, *, include_content: bool = False) -> None:
+        super().__init__()
+        self.include_content = include_content
+
     def format(self, record: logging.LogRecord) -> str:
         # Build base record with sequence number, pid, timestamp, level, logger name.
         ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
@@ -75,7 +79,15 @@ class NDJSONFormatter(logging.Formatter):
         # Namespace payload under "data" key to avoid key collisions.
         payload = getattr(record, "payload", None)
         if payload:
-            data = safe_serialize(payload)
+            data = safe_serialize(
+                payload,
+                scrub=redact_secrets
+                if record.levelno >= logging.WARNING
+                or any(
+                    k in payload for k in ("error", "error_message", "exception_message", "message")
+                )
+                else None,
+            )
             if isinstance(data, dict):
                 # Promote event_id from data to top-level for fast filtering.
                 if "event_id" in data:
@@ -102,12 +114,13 @@ class NDJSONFormatter(logging.Formatter):
                     if not (_is_root or _is_summary):
                         for _req_key in ("request_id", "method", "path"):
                             data.pop(_req_key, None)
-                # Last-resort scrub for free-form text fields built outside
-                # the semantic logger, which redacts them at the source.
-                for _text_key in ("exception_message", "message"):
-                    _text_value = data.get(_text_key)
-                    if isinstance(_text_value, str):
-                        data[_text_key] = redact_traceback(_text_value)
+                if entry.get("event_id") == "llm.call":
+                    for field in ("system_prompt", "user_message", "completion_text"):
+                        data.pop(field, None)
+                        if self.include_content and isinstance(payload.get(field), str):
+                            data[field] = redact_secrets(payload[field])
+                if isinstance(data.get("message"), str):
+                    data["message"] = redact_traceback(data["message"])
             entry["data"] = data
 
         # Add exception traceback if present.

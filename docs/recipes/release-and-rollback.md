@@ -74,7 +74,7 @@ verify = ["uv", "run", "python", "-m", "scripts.release_probe", "verify"]
 
 The check supplies the database (`POSTGRES_*`) and a loopback address (`SERVER_HOST`,
 `SERVER_PORT`) on top of `env`; this release migrates and starts (`make serve`'s command) with the
-same `env`. An image runs with `--network host`. Probes are the project's own
+same `env`. On native Linux the image uses host networking. On Docker Desktop for Mac it publishes only the chosen loopback port and reaches the host's forwarded database port via `host.docker.internal`. Probes are the project's own
 commands, run from this checkout with `RELEASE_URL` (the server under test) and `RELEASE_STATE_DIR`
 (a directory shared by the four steps): `seed` writes data, `read` reads it back, `write` writes
 more, `verify` reads both.
@@ -358,6 +358,7 @@ class Release:
         self.manifest, self.database = manifest, database
         self.kind = manifest["kind"]
         self.tree = workdir / "release"
+        self.owner = secrets.token_hex(16)
         self.containers: list[str] = []
         if self.kind == "image":
             self._get_image(manifest["ref"])
@@ -400,10 +401,19 @@ class Release:
         return env | self.database.env | {"SERVER_HOST": "127.0.0.1", "SERVER_PORT": str(port)}
 
     def _docker(self, argv: list[str] | None, env: dict[str, str], *, detach: bool) -> list[str]:
-        name = f"previous-release-{secrets.token_hex(4)}"
+        name = f"previous-release-{self.owner}-{secrets.token_hex(4)}"
         self.containers.append(name)
-        line = ["docker", "run", "--name", name, "--network", "host"]
-        line += ["--label", "mayak.previous-release=1", "-d" if detach else "--rm"]
+        line = ["docker", "run", "--name", name, "--label", f"mayak.previous-release={self.owner}"]
+        if sys.platform == "darwin":
+            if env["POSTGRES_HOST"] in ("localhost", "127.0.0.1", "::1"):
+                env["POSTGRES_HOST"] = "host.docker.internal"
+            if detach:
+                env["SERVER_HOST"] = "0.0.0.0"
+                port = env["SERVER_PORT"]
+                line += ["-p", f"127.0.0.1:{port}:{port}"]
+        else:
+            line += ["--network", "host"]
+        line.append("-d" if detach else "--rm")
         for key, value in env.items():
             line += ["-e", f"{key}={value}"]
         if argv:
@@ -435,14 +445,22 @@ class Release:
         if self.kind == "image":
             line = self._docker(self.manifest["start"], env, detach=True)
             server = Process("previous release", line, port, container=line[3])
-            server.child.wait()
+            if server.child.wait():
+                server.container = None
+                fail(f"previous release exited before start: {symptom(server.output())}")
             return server
         argv = self.manifest["start"]
         return Process("previous release", argv, port, cwd=self.tree, env=clean_env() | env)
 
     def cleanup(self) -> None:
         for name in self.containers:
-            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+            owned = subprocess.run(
+                ["docker", "ps", "-aq", "--no-trunc", "--filter", f"name=^/{name}$",
+                 "--filter", f"label=mayak.previous-release={self.owner}"],
+                capture_output=True, text=True, check=True,
+            ).stdout.split()
+            for container_id in owned:
+                subprocess.run(["docker", "rm", "-f", container_id], capture_output=True)
 
 
 def current(manifest: dict[str, Any], database: Database) -> Process:
