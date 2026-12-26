@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -71,11 +72,14 @@ TEMPLATE_ONLY = (
 # The extractor also needs protection when a product commits edits to it.
 SELF = "scripts/extract_reference_vertical.py"
 
-# Historical ADRs whose mentions of sample files are dated measurements rather than operational
-# pointers into the live scaffold. Only include an ADR here when it carries no instruction to open
-# or copy a moved file from SAMPLE_SHA256; operational ADRs (such as ADR-007) must keep redirecting
-# their live references to `.agents/skills/add-vertical/scaffold/...`.
-HISTORICAL_ADRS = frozenset({"docs/adr/ADR-010-what-the-gates-do-not-see.md"})
+# Only these shipped files have live references to the example. Never scan product text.
+LIVE_REFERENCES = (
+    ".agents/skills/add-vertical/SKILL.md",
+    "docs/adr/ADR-001-pragmatic-cbm.md",
+    "docs/adr/ADR-007-autocommit-and-explicit-transactions.md",
+    "project/core/logging/logger.py",
+    "validation_support/dynamic_imports.py",
+)
 
 # Every file under TEMPLATE_ONLY the template ships, with its digest: the only files the extraction
 # deletes there. Until 1.3.2 it deleted what `git ls-files` listed, and a project's own commit is
@@ -87,16 +91,18 @@ HISTORICAL_ADRS = frozenset({"docs/adr/ADR-010-what-the-gates-do-not-see.md"})
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "f7b11316a0bf2e01314778f5f609152f38e96b0bba6bba911f7df687ac67c684",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "855d42ffa59b5d4cd036fed5873b0dd331a49f94dc9aed58a9e30758665f3adb",
+    "scripts/extract_reference_vertical.py": "5ed913871d4037610d9a3aa8ad7c376f25712760c824f959a184ad8b7ca22276",
     "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
+    "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
     "tests/template/test_create_env_file.py": "070a36a2c576bed235fe17ced50656fae4a173b59d109b0ebf961849500a4cd2",
     "tests/template/test_doctor_ai_context.py": "0b5888edd08358fa77147667a6f5f2ebc93942e805ef2f25a8122d7d7c467a4d",
     "tests/template/test_extract_reference_vertical.py": "4cf5059298074fb657eeb7ab2254452c87baebf7adb0bf9f6b7c495d94029cb4",
     "tests/template/test_functional_cleanup.py": "b5a584623d25e38ba207efea37351ca510b576c381393b6ff6fbdb7508a8af54",
+    "tests/template/test_gate_boundaries.py": "5c6d0ed9062c0dccc86fb9d0d49716996aa32d0460e98afe9de1bedc6e1a281a",
     "tests/template/test_gate_recipes.py": "12f538fddb03c38fcae5a98517411832939c7f3ae3877c0c15958bd8af4829ba",
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
-    "tests/template/test_previous_release_recipe.py": "cce70b6a7f6618a5e3f2a1005cbf462d74e373bf8e667a53d72ce0dabc3471ef",
+    "tests/template/test_previous_release_recipe.py": "444cfef2e665dca1746caed36b181a48985e531f5fc06b6b2fd54e9bb7daf5f5",
     "tests/template/test_product_line_count.py": "81c2fe58d852aa1fd3187c8ba13d4d864ba16d5493b80f1173967e3557ef69b0",
     "tests/template/test_run_all_tests.py": "d6de51619ee8f7e9b259392f702ef2b8eabddcd5078ee76f7c94b1dbfac34254",
     "tests/template/test_run_mutations.py": "b1c1b62427fd85ac8841dfc70aee0a050b8af974dafddb26996ee27d5a50c27a",
@@ -432,29 +438,6 @@ def cut_digests(root: Path) -> dict[str, str]:
     return digests
 
 
-def _tracked_text_files(root: Path) -> list[str]:
-    try:
-        listed = subprocess.run(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-            cwd=root,
-            env=hermetic_env(),
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.split("\n")
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        listed = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()]
-    suffixes = {".py", ".md", ".json", ".toml", ".yml", ".yaml", ".sh", ".txt", ".ini", ".cfg"}
-    return sorted(
-        name
-        for name in listed
-        if name
-        and (root / name).is_file()
-        and (Path(name).suffix in suffixes or Path(name).name == "Makefile")
-        and not name.startswith((".venv/", "logs/"))
-    )
-
-
 # Every file now on disk under TEMPLATE_ONLY including this script, tracked or not, tool leftovers aside:
 # what the extraction has to account for there before it deletes anything.
 def _template_only_files(root: Path) -> list[str]:
@@ -781,24 +764,22 @@ def build_plan(root: Path, *, converting: bool = False) -> Plan | str:
     # Plan.generated, never here.
     deleted = set(SAMPLE_SHA256) | {name for name in present if name in TEMPLATE_ONLY_SHA256}
 
-    # Every mention of a moved file now names its copy, so a reference stays one that resolves.
-    # Not in tests: a path there is as often fixture text — a recorded traceback, a log line — as a
-    # reference, and rewriting fixture text changes what the test asserts.
-    for name in _tracked_text_files(root):
-        if (
-            name in deleted
-            or name in HISTORICAL_ADRS
-            or name.startswith((SCAFFOLD, "tests/"))
-            or name in SAMPLE_REVISIONS
-        ):
+    from scripts.sync_agent_docs import build_documents, DroppedSectionError
+
+    try:
+        build_documents(edited["docs/agent_rules.md"])
+    except DroppedSectionError as error:
+        return str(error)
+
+    for name in LIVE_REFERENCES:
+        if not (root / name).is_file():
             continue
         text = edited.get(name, _read(root, name))
         pointed = text
         for path in SAMPLE_SHA256:
-            pointed = pointed.replace(f"{SCAFFOLD}/{path}", "\0").replace(
-                path, f"{SCAFFOLD}/{path}"
+            pointed = re.sub(
+                rf"(?<!{re.escape(SCAFFOLD)}/){re.escape(path)}", f"{SCAFFOLD}/{path}", pointed
             )
-            pointed = pointed.replace("\0", f"{SCAFFOLD}/{path}")
         if pointed != text:
             edited[name] = pointed
 
@@ -821,6 +802,9 @@ def build_plan(root: Path, *, converting: bool = False) -> Plan | str:
     plan.deletes = sorted(deleted)
     plan.generated = generated
     plan.expect = {path: _state(root / path) for path in (*plan.writes, *plan.deletes)}
+    for path in plan.writes:
+        if (root / path).resolve() != root.resolve() / path:
+            return f"Refusing to edit a symbolic link: {path}"
     return plan
 
 

@@ -84,6 +84,7 @@ init-project: ## Scaffolding | Install dependencies and create .env (idempotent:
 	@if [ -f scripts/extract_reference_vertical.py ]; then \
 		$(UV) run python scripts/extract_reference_vertical.py $(EXTRACT_FLAGS); \
 	fi
+	@if [ "$(EXTRACT_FLAGS)" = "--no-stage" ]; then $(UV) run python scripts/sync_agent_docs.py --check; fi
 	@if [ "$(VERIFY)" = "1" ]; then \
 		$(MAKE) quality-gates; \
 	fi
@@ -498,13 +499,6 @@ format-trace: ## Reading a running service | Render a local NDJSON file: ARGS="<
 # they are not interchangeable: `$(SMOKE_PROJECT)` (ephemeral, torn down by `make smoke` itself),
 # `$(WORKTREE_PROJECT)` (what `db-up-worktree` starts the database under), and Compose's own
 # directory-derived default (what a bare `docker compose up -d` from README uses).
-# The default here is the worktree's, because that is where the app actually runs once a checkout
-# has a worktree database: measured in the field, two agents each built a project on this
-# template and both ended up with `wt-<checkout>-<digest>-app-1`, having extended
-# `db-up-worktree`'s own `-p` to the whole stack. Without any `-p`, `docker compose logs` falls
-# back to the directory-derived name — the exact collision `db-up-worktree`'s comment documents
-# for `up`: two worktrees agree on one name, so this read whichever project owned it, another
-# checkout's container or nothing at all, silently.
 # By default select the same Compose project as a plain up. Use LOGS_PROJECT for a custom -p.
 LOGS_PROJECT ?=
 LOGS_COMPOSE = docker compose $(if $(LOGS_PROJECT),-p "$(LOGS_PROJECT)")

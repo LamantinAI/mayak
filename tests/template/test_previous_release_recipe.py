@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -153,17 +154,37 @@ def releases(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Releases]:
     _git(base, "commit", "-qm", "ship the previous-release check")
     probes = root / "probes.py"
     probes.write_text(_PROBES, encoding="utf-8")
+    # The daemon resolves loopback inside its VM on Desktop. Bind the registry there,
+    # on loopback only, instead of forwarding a random port on the client machine.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        address = f"127.0.0.1:{sock.getsockname()[1]}"
     registry = _docker(
-        "run", "-d", "--rm", "--label", _LABEL, "-p", "127.0.0.1::5000", "registry:2"
+        "run",
+        "-d",
+        "--rm",
+        "--label",
+        _LABEL,
+        "--network",
+        "host",
+        "-e",
+        f"REGISTRY_HTTP_ADDR={address}",
+        "registry:2",
     )
-    digest = ""
+    digest = candidate = ""
     try:
-        address = _docker("port", registry, "5000").splitlines()[0]
         repository = f"{address}/previous-release-{secrets.token_hex(4)}"
-        _docker("build", "-q", "--target", "app", "-t", f"{repository}:candidate", str(base))
-        _docker("push", "-q", f"{repository}:candidate")
-        digest = _docker("inspect", "-f", "{{index .RepoDigests 0}}", f"{repository}:candidate")
-        _docker("image", "rm", f"{repository}:candidate")
+        candidate = f"{repository}:candidate"
+        _docker("build", "-q", "--target", "app", "-t", candidate, str(base))
+        pushed = _docker("push", candidate)
+        match = re.search(r"digest: (sha256:[a-f0-9]{64})", pushed)
+        assert match, pushed
+        digest = f"{repository}@{match[1]}"
+        _docker("image", "rm", candidate)
+        candidate = ""
+        # A local tag can point at multiple repositories. Demand a real registry fetch.
+        _docker("image", "rm", digest, check=False)
+        _docker("pull", digest)
         yield Releases(
             image=digest,
             registry=repository,
@@ -174,8 +195,8 @@ def releases(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Releases]:
             database_url=ensure_up(),
         )
     finally:
-        for container in _docker("ps", "-aq", "--filter", "label=mayak.previous-release=1").split():
-            _docker("rm", "-f", container, check=False)
+        if candidate:
+            _docker("image", "rm", candidate, check=False)
         _docker("rm", "-f", registry, check=False)
         if digest:
             _docker("image", "rm", digest, check=False)
@@ -323,3 +344,22 @@ class TestThePreviousReleaseCheck:
             "previous-release: FAIL (manifest: image must be pinned as <name>@sha256:<digest>, "
             "not a tag)",
         )
+
+
+def test_failed_push_only_removes_owned_resources(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake(*args: str, check: bool = True) -> str:
+        calls.append(args)
+        if args[0] == "push":
+            raise AssertionError("push failed")
+        return {"run": "mine", "port": "127.0.0.1:5000", "ps": "foreign"}.get(args[0], "")
+
+    monkeypatch.setattr(sys.modules[__name__], "_docker", fake)
+    monkeypatch.setattr(sys.modules[__name__], "_require_docker", lambda: None)
+    with pytest.raises(AssertionError, match="push failed"):
+        next(releases.__wrapped__(tmp_path_factory))
+    assert [a[-1] for a in calls if a[0] == "rm"] == ["mine"]
+    assert any(a[:2] == ("image", "rm") and a[-1].endswith(":candidate") for a in calls)
