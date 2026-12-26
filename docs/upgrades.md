@@ -19,6 +19,7 @@ and let each row's check tell you whether your copy already has the change. Port
 
 | since | pull requests | what the batch was |
 |---|---|---|
+| 1.3.9 | [Release notes](releases/1.3.9.md) | Bootstrap preserves product files, verification checks execution evidence, and logging and rollback tests isolate their outputs. See **Porting the 1.3.9 changes** below. |
 | 1.3.8 | reliable `make verify` PostgreSQL profile enforcement & actual pytest execution summaries (A1), atomic `prepend_trace_summary` preserving raw bytes (A2), monotonic UTC `updated_at` & deterministic `id DESC` list tie-break & PATCH contract (A3), collision-safe OpenAPI error envelope schemas (A4), cancellation- and logger-resilient bounded shutdown cleanup (A5), live LLM HTTP-200 error payload & non-assistant reply rejection + streaming note (A6) | **Porting the 1.3.8 changes** below; check renamed copies of the reference vertical in your verticals for A3. |
 | 1.3.7 | JSON dependency migration (meteorjson and a refreshed LangSmith lock), root-mismatch guard in full migration validator (A01), isolated-clone template mutation runner with separate `--record` candidate output (A02), telemetry-resilient per-attempt LLM logging (B03), class-based logging context managers with closable root-scoped exception deduplication (B04), consistent multi-root HTTP trace summary binding and incomplete-with-error rendering (A04) | **Porting the 1.3.7 changes** below; A02 is template-only (do not port when `scripts/run_mutations.py` was removed). |
 | 1.3.6 | batched pre-test E2E database cleanup with `_seed_after_truncate` hook, `[tool.coverage.report].omit` parity under subprocess coverage, historical `ADR-010` preserved verbatim on vertical extraction | **Porting the 1.3.6 changes** below; `tests/functional/conftest.py` is replaced whole when the service never changed it. |
@@ -39,6 +40,32 @@ and let each row's check tell you whether your copy already has the change. Port
 
 A pull request to the template that changes what a service inherits adds its row here, and its
 lines below, in the same pull request.
+
+## Porting the 1.3.9 changes
+
+Compare `git diff v1.3.8 v1.3.9` in the template. Port each group into a branch of the service
+and keep the original creation tree in its provenance. Existing services need no new migration
+for this update. Do not run bootstrap again to update an established service.
+
+1. Port the environment creator and Docker ignore rules together. The extractor and its
+   manifest belong to the template. Never replace a service's own migrations or custom files
+   with the template copies. Check that running setup twice preserves local configuration.
+2. Port the log formatter, handlers, serialization, file manager, launcher and lifecycle
+   together. Verify file permissions, console output and a simulated write failure with dummy
+   data. Review retention on hosts without POSIX locking. Run the readiness probes against a
+   test double before enabling a required LLM dependency.
+3. For each vertical copied from the example, check for existing title collisions after
+   trimming whitespace. Review PATCH schemas and explicit 422 responses with generated clients.
+   Reconcile any server-default drift reported by Alembic against the actual deployed schema.
+   Do not generate a migration solely to silence the check.
+4. Port the test runner, verification script, all three conftest hooks, Make targets and
+   validation_support together, including `playbooks.toml`. Merge service-specific fixtures.
+   Keep the tests for the service's own routes. Generate fresh coverage and run
+   `make verify DIFF_COMPARE_BRANCH=<pre-port-commit> E2E=1` with the declared database profile.
+   Check the reported SQL tests, exercised handlers and product E2E scenarios.
+5. For rollback, revert the affected group as a unit and redeploy the previous application.
+   The template update itself does not change stored data. Treat any service-specific schema
+   changes separately under the [rollback procedure](recipes/release-and-rollback.md).
 
 ## Porting the 1.3.8 changes
 
