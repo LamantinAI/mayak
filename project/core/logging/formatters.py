@@ -83,7 +83,9 @@ class NDJSONFormatter(logging.Formatter):
                 payload,
                 scrub=redact_secrets
                 if record.levelno >= logging.WARNING
-                or any(k in payload for k in ("error", "error_message", "exception_message"))
+                or any(
+                    k in payload for k in ("error", "error_message", "exception_message", "message")
+                )
                 else None,
             )
             if isinstance(data, dict):

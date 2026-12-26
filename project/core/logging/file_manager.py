@@ -14,7 +14,7 @@ from pathlib import Path
 def create_run_log_path(log_dir: str) -> Path:
     """Create a unique NDJSON log file path for the current application run.
 
-    Format: ``<log_dir>/<ISO-timestamp>_pid<PID>.ndjson``
+    Format: ``<log_dir>/<ISO-timestamp>_pid<PID>_<nonce>.ndjson``
 
     The timestamp uses a filesystem-safe format (hyphens instead of colons).
     Sorting files by name yields chronological order.
@@ -22,9 +22,9 @@ def create_run_log_path(log_dir: str) -> Path:
     dir_path = Path(log_dir)
     dir_path.mkdir(parents=True, exist_ok=True)
 
-    timestamp = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H-%M-%S")
+    timestamp = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H-%M-%S_%f")
     pid = os.getpid()
-    filename = f"{timestamp}_{datetime.now(timezone.utc):%f}_pid{pid}_{secrets.token_hex(6)}.ndjson"
+    filename = f"{timestamp}_pid{pid}_{secrets.token_hex(6)}.ndjson"
 
     return dir_path / filename
 

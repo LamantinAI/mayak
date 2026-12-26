@@ -2,6 +2,8 @@
 # SUMMARY: High-performance serialization utilities using meteorjson for structured data handling.
 
 import dataclasses
+from datetime import date, time
+from uuid import UUID
 from collections.abc import Callable
 from enum import Enum
 from typing import Any, Optional, Set
@@ -106,7 +108,7 @@ def safe_serialize(
 
         # Handle enum serialization.
         if isinstance(obj, Enum):
-            return obj.value
+            return safe_serialize(obj.value, _depth + 1, _seen, scrub)
 
         # Handle string truncation for large payloads.
         if isinstance(obj, str):
@@ -117,7 +119,7 @@ def safe_serialize(
             return obj
 
         # Handle primitive types that meteorjson can serialize directly.
-        if obj is None or isinstance(obj, (bool, int, float)):
+        if obj is None or isinstance(obj, (bool, int, float, date, time, UUID)):
             return obj
 
         return "[unavailable]"

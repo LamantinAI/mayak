@@ -1,6 +1,7 @@
 # FILE: project/core/logging/config.py
 # SUMMARY: Logging configuration compatible with Uvicorn and standard logging dictConfig.
 
+from contextlib import suppress
 import logging
 import logging.config
 import os
@@ -14,7 +15,8 @@ from typing import Any
 # logging.Handler.handleError prints the original message and args, bypassing our formatter.
 class _SafeSink:
     def handleError(self, record: logging.LogRecord) -> None:
-        sys.stderr.write(f"[logging] failed to write {record.levelname} record\n")
+        with suppress(OSError, ValueError):
+            sys.stderr.write(f"[logging] failed to write {record.levelname} record\n")
 
 
 class Console(_SafeSink, logging.StreamHandler):
@@ -130,6 +132,7 @@ def setup_logging(
         # A logging failure must not stop startup, but it must not be invisible
         # either — this is the one place where the semantic logger itself may be unusable, so the
         # note goes straight to stderr.
-        sys.stderr.write(f"[logging] configuration notice suppressed: {error!r}\n")
+        with suppress(OSError, ValueError):
+            sys.stderr.write(f"[logging] configuration notice suppressed: {error!r}\n")
 
     return log_config

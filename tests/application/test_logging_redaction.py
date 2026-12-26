@@ -125,3 +125,25 @@ logger.log_llm_call("test",duration_ms=2,user_message="PRIVATE"+"x"*2600+"TAIL")
     assert "ValueError" in file and "trace_id" in run.stdout and "llm.call" in run.stdout
     assert "PRIVATE" not in run.stdout and "TAIL" in file
     assert run.stderr.strip()
+
+
+def test_error_enum_and_broken_diagnostic_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+    from enum import Enum
+    from io import StringIO
+    from uuid import uuid4
+
+    from project.core.logging.config import Console
+    from project.core.logging.redaction import redact_secrets
+    from project.core.serialization import safe_serialize
+
+    class Reason(Enum):
+        INVALID = "password=MARKER"
+
+    key = uuid4()
+    data = safe_serialize({"id": key, "reason": Reason.INVALID}, scrub=redact_secrets)
+    assert data["id"] == key and "MARKER" not in data["reason"]
+    broken = StringIO()
+    broken.close()
+    monkeypatch.setattr("sys.stderr", broken)
+    Console(broken).emit(logging.makeLogRecord({"msg": "failure"}))
