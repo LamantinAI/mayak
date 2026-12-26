@@ -33,7 +33,9 @@ It stops being right the moment a vertical needs two statements to land together
 each `execute()` commits independently, so a crash or an exception between the two leaves the first
 permanently written and the second never attempted — a partial write, not an atomic one.
 
-No gate in this repository catches that failure mode:
+Historical context before ADR-010 follows. Today the db tier executes SQL. A test must still exercise the failing second statement to prove rollback.
+
+No gate at the time caught that failure mode:
 
 - `make quality-gates` runs none of your SQL (AGENTS.md, "It runs none of your queries" — the gate
   runs no query, so it cannot see that two of them needed to be one transaction).

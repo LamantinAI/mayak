@@ -89,6 +89,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            compare_server_default=True,
             version_num_width=128,
         )
 

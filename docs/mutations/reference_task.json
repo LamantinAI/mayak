@@ -16,7 +16,7 @@
    "id": "create_blank_title_allowed",
    "kind": "rule",
    "file": "project/domain/reference_task.py",
-   "find": "\n    if not title.strip():",
+   "find": "\n    if not title:",
    "replace": "\n    if False:",
    "breaks": "a blank title is stored, by a create or an update, instead of answering 422",
    "expect": [
@@ -641,6 +641,18 @@
     "test_only_one_open_task_may_carry_a_title_whatever_its_case"
    ],
    "mechanism": "direct, db tier: ConflictError from the repository's update, the path bench3's product left untranslated"
+  },
+  {
+   "id": "patch_drops_details_with_status",
+   "kind": "rule",
+   "file": "project/infrastructure/api/endpoints/reference_tasks.py",
+   "find": "details=payload.details if \"details\" in supplied else UNCHANGED",
+   "replace": "details=payload.details if \"details\" in supplied and \"status\" not in supplied else UNCHANGED",
+   "breaks": "a combined patch silently loses the details change",
+   "expect": [
+    "test_two_field_patch_round_trips_independently"
+   ],
+   "mechanism": "direct"
   }
  ],
  "baseline": {

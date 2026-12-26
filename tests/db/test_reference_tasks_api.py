@@ -224,3 +224,67 @@ async def test_a_request_that_would_open_a_second_task_with_a_title_answers_409(
     assert [response.status_code for response in refused] == [409, 409, 409]
     assert refused[0].json()["error"]["status_code"] == 409
     assert (after[0]["status"], after[1]["title"]) == ("done", "Other")
+
+
+async def test_job_title_http_conflict_and_lossless_details(
+    fastapi_app: FastAPI, db_pool: AsyncConnectionPool
+) -> None:
+    repo = ReferenceTaskRepository(db_pool)
+    task = await ReferenceTaskService(repo).create_task("  Harbor ", "  map  ")
+    async with _serve(fastapi_app, repo) as client:
+        response = await client.get(f"/reference-tasks/{task.id}")
+        again = await client.post("/reference-tasks", json={"title": "harbor"})
+    assert (task.title, response.json()["details"], again.status_code) == ("Harbor", "  map  ", 409)
+
+
+async def test_two_field_patch_round_trips_independently(
+    fastapi_app: FastAPI, db_pool: AsyncConnectionPool
+) -> None:
+    async with _serve(fastapi_app, ReferenceTaskRepository(db_pool)) as client:
+        item = (
+            await client.post("/reference-tasks", json={"title": "First", "details": "old"})
+        ).json()
+        await client.post("/reference-tasks", json={"title": "Taken"})
+        path = f"/reference-tasks/{item['id']}"
+        for body, code, details in [
+            ({"status": "in_progress", "details": "new"}, 200, "new"),
+            ({"status": None, "details": "bad"}, 422, "new"),
+            ({"title": "Taken", "details": "bad"}, 409, "new"),
+            ({"details": None}, 200, None),
+            ({"title": "Second"}, 200, None),
+        ]:
+            response = await client.patch(path, json=body)
+            assert response.status_code == code
+            if code == 200:
+                assert datetime.fromisoformat(
+                    response.json()["updated_at"]
+                ) > datetime.fromisoformat(item["updated_at"])
+                item = response.json()
+            async with db_pool.connection() as conn:
+                row = await (
+                    await conn.execute(
+                        "SELECT title,details,status,updated_at FROM reference_tasks WHERE id=%s",
+                        (item["id"],),
+                    )
+                ).fetchone()
+            assert row == (
+                item["title"],
+                details,
+                "in_progress",
+                datetime.fromisoformat(item["updated_at"]),
+            )
+            assert item["details"] == details
+
+
+async def test_default_status_matches_metadata(db_pool: AsyncConnectionPool) -> None:
+    from project.infrastructure.persistence.orm_models import ReferenceTaskORM
+
+    async with db_pool.connection() as connection:
+        row = await (
+            await connection.execute(
+                "INSERT INTO reference_tasks (id,title) VALUES (%s,%s) RETURNING status",
+                (uuid4(), "Use database default"),
+            )
+        ).fetchone()
+    default = ReferenceTaskORM.__table__.c.status.server_default
+    assert row == ("pending",) and default is not None

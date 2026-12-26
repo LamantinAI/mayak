@@ -70,7 +70,7 @@ the project's domain. But it is copying, not invention.
 
 ## Business Rules
 
-The kernel itself has none. The three below belong to the `reference_task` vertical and are
+The kernel itself has none. The four below belong to the `reference_task` vertical and are
 here as the shape to copy: an id, one sentence, and the vertical that owns it. Their
 implementations live in the reference vertical; `docs/project_context.json` does not duplicate
 this rule list. Delete this section along with the example vertical.
@@ -79,6 +79,7 @@ this rule list. Delete this section along with the example vertical.
 |----|------|
 | BR-001 | A task title is at most `MAX_TITLE_LENGTH` characters, enforced in the domain so a caller that never passes through FastAPI is held to it too. |
 | BR-002 | A task status is one of `ALLOWED_STATUSES`; an unknown one is answered 422 rather than stored. |
+| BR-004 | Writers strip title whitespace before checking length. PostgreSQL enforces one open task per lowercased title. Reads retain stored details. |
 | BR-003 | An update matches on `id` and `updated_at`, so a row somebody else wrote since this caller read it is answered 409 instead of overwritten. |
 
 ## Glossary

@@ -214,3 +214,18 @@ def test_identical_kernel_schema_is_reused_without_duplicates() -> None:
     assert doc["paths"]["/mirror"]["get"]["responses"]["422"]["content"]["application/json"][
         "schema"
     ] == {"$ref": "#/components/schemas/ErrorEnvelope"}
+
+
+def test_explicit_validation_model_owns_its_name() -> None:
+    own = create_model("HTTPValidationError", code=(str, ...))
+    app = FastAPI()
+    setup_exception_handlers(app)
+
+    @app.get("/slot", responses={422: {"model": own}})
+    def slot() -> int:
+        return 1
+
+    response = app.openapi()["paths"]["/slot"]["get"]["responses"]["422"]
+    assert response["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/HTTPValidationError"
+    )

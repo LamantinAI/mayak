@@ -49,14 +49,14 @@ SAMPLE_FILES = (
     "tests/functional/src/test_reference_tasks_api.py",
 )
 SAMPLE_SHA256: dict[str, str] = {
-    "project/domain/reference_task.py": "78b81dc89af353f3a12fd2d5e713b8bff4945e0acb048e2356106760dfed34a4",
+    "project/domain/reference_task.py": "d9da44d827ef762947bc10fff75577003258263cdcb6a6a92338c870ae86832c",
     "project/application/reference_task_service.py": "71f94206663328bfdac85ec29a1290a30f20803e9471485b15e5801b77ca3158",
-    "project/application/reference_task_dtos.py": "4932adfbb23e74952e6d77465bb58761a4d7140cea7668c915fdfa25a3518b50",
+    "project/application/reference_task_dtos.py": "ef14360df96c18f5389eb2e84f3f76d30d629fb132e96b1919b83ac355840687",
     "project/infrastructure/persistence/reference_task_repository.py": "052f70df6662aebe3d434b3bfe39150ee6226732e5be69a8ccc9590447b843cf",
-    "project/infrastructure/api/endpoints/reference_tasks.py": "cf4be1ec16fa1035a351a915600ae627c0e20fa2b8e1ede45a5c851d67845ba9",
-    "tests/application/test_reference_task_vertical.py": "b6946ea1804bc2f343cc3a1ba5e2c75bd8c4b6378eda8fa1cbc4f056a447868d",
+    "project/infrastructure/api/endpoints/reference_tasks.py": "30416396f06f2ee4166b384243478abb31bfa661b10bf5ee5cf7bbd375db00f2",
+    "tests/application/test_reference_task_vertical.py": "52062766c525d6de2b75d80a58af05b85eafabfa60a52883797ef1a3b9dd9c91",
     "tests/db/test_reference_task_repository.py": "1c15da5bb2e391e715b7b183b2276ba85914e643502c3ff985fd7bd98cf0c0c8",
-    "tests/db/test_reference_tasks_api.py": "a52e31eaf49bb24096bbac8368ade29d1261537abc6f85457dcda013c771184c",
+    "tests/db/test_reference_tasks_api.py": "98bd554e9474e9d9151b92303ef27be5bdf0fd3c8057e30b71b389869d906ba9",
     "tests/functional/src/test_reference_tasks_api.py": "fa54fafdc5361aedc71c7ee27c0310dfe8fc13a42aa77c3b59ea125ebe56bc5a",
 }
 
@@ -89,9 +89,9 @@ LIVE_REFERENCES = (
 # is not in it, or one in it whose bytes differ, stops the extraction. Regenerate with
 # --print-manifest after editing any of them; tests/template fails while it is stale.
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
-    "docs/mutations/reference_task.json": "f7b11316a0bf2e01314778f5f609152f38e96b0bba6bba911f7df687ac67c684",
+    "docs/mutations/reference_task.json": "1ff426f2ce1f3e65b45ba1eb84ccbfc164405a52136df0c393630e6826c7aba4",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "e2f9ecb59146ac26934e35cbfd7953a93bb953051d1758c2406cb816da5b1eb3",
+    "scripts/extract_reference_vertical.py": "2175c4789d434f472664da8e8487683e1b164738179fdfe41e31b76c08de2df9",
     "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
     "tests/template/test_agent_onboarding.py": "1d7e168c3e83620b3cae9621f3f065eff5d6aae77c6b96b38ba7d2bf71582354",
     "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
@@ -350,7 +350,7 @@ CUT_SHA256: dict[str, str] = {
     "project/domain/ports.py: from project.domain.reference_task import ReferenceTask": "187181b41049f2a8f9f9c630c724547e2ddd8ef9821a44e122247f96aa8f7afc",
     "project/domain/ports.py: # Canonical data-access boundary. Verticals define one of these per aggregate.": "4a181cc39d1b242ea9380bf78f719e602afd6b6cc3a3917a5feb728f42e3a05b",
     "project/infrastructure/persistence/orm_models.py: from datetime import datetime": "dceb2a5582f6c2da0537b89ae0c0c8cb4b180b7b7aeeb7e8f41c7fd697ab7f6b",
-    "project/infrastructure/persistence/orm_models.py: # Alembic reads this metadata; nothing reads the ORM at runtime, because ReferenceTaskRepository speaks raw psycopg. Verticals add their own tables alongside it and delete this one with the rest of the example.": "ac37054fd19d77cc08654e55e4ba5a2938d8f7a25f6d357712e03be906060704",
+    "project/infrastructure/persistence/orm_models.py: # Alembic reads this metadata; nothing reads the ORM at runtime, because ReferenceTaskRepository speaks raw psycopg. Verticals add their own tables alongside it and delete this one with the rest of the example.": "e0fdc614fb9b69d466b554502fff28214b1407e181fb6466673b70acfb3c993d",
     "project/infrastructure/persistence/__init__.py: # writes go through psycopg against the shared pool; reference_task_repository.py is the worked": "65e8404cb3529b13c13657d8c32f2dcf7b38c6de1ac7246f73cf93f25341ba60",
     'docs/agent_rules.md: - **New service.** Create a repository with GitHub’s template action, then run `make bootstrap NAME="Service Name" DOMAIN="What it does" DB=postgres` (or `DB=none`). Bootstrap checks readiness and leaves the result for review.': "39a5ce93e62ce55ad01787cfc13564ea983f82cb97785c0708908287b19a152b",
     ".agents/skills/add-vertical/SKILL.md: # Add Vertical": "ea123ba5901f1bcc464ff4cb4060688b2793f1870dfead15c1b909435f86c289",
