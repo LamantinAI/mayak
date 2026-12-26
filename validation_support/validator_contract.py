@@ -116,3 +116,21 @@ def build_validator_issue_payload(
                 payload[key] = value
 
     return payload
+
+
+def read_playbooks(source: str) -> dict[str, dict[str, object]]:
+    """Load operator guidance by validator. Derive local commands from its actual file name."""
+    import tomllib
+    from pathlib import Path
+
+    name = Path(source).stem
+    with Path(__file__).with_name("playbooks.toml").open("rb") as stream:
+        rules: dict[str, dict[str, object]] = tomllib.load(stream)[name]
+    command = f"uv run python scripts/{name}.py"
+    for rule in rules.values():
+        rule["smallest_command_to_rerun"] = command
+        checks = rule.pop("checks", ["@self", "make quality-gates"])
+        if not isinstance(checks, list):
+            raise ValueError(f"{name}: expected a list of checks")
+        rule["next_checks"] = [command if step == "@self" else step for step in checks]
+    return rules

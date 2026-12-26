@@ -10,7 +10,7 @@ from pathlib import Path
 
 from validation_support.dynamic_imports import dynamic_import_targets
 from validation_support.rendering import render_json
-from validation_support.validator_contract import build_validator_issue_payload
+from validation_support.validator_contract import build_validator_issue_payload, read_playbooks
 
 
 # The only non-stdlib imports a domain module may make.
@@ -100,145 +100,7 @@ _LAYER_RULES = {
     },
 }
 
-_ARCHITECTURE_RULE_PLAYBOOKS = {
-    "arch.application.no_forbidden_import": {
-        "meaning": (
-            "The application layer imported infrastructure code directly, which breaks "
-            "the runtime_enforced boundary between orchestration and adapters."
-        ),
-        "suggested_fix": (
-            "Move the dependency boundary into project.domain or inject the implementation "
-            "through the composition-root wiring flow instead of importing infrastructure."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "scripts/validate_architecture.py",
-            "project/core/composition_root.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_architecture.py",
-        "likely_fix_shape": (
-            "Replace the infrastructure import with a domain port, DTO boundary, or "
-            "composition-root-wired dependency."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_architecture.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_architecture.py passes and the module no longer "
-            "imports project.infrastructure.*."
-        ),
-    },
-    "arch.domain.import_not_allowed": {
-        "meaning": (
-            "A domain module imported something outside its allowlist. The domain may import the "
-            "Python standard library and project.domain, and nothing else — the rule is a "
-            "whitelist rather than a list of banned libraries, so anything nobody thought to ban "
-            "is rejected too."
-        ),
-        "suggested_fix": (
-            "Keep domain modules framework-free by moving external concerns into "
-            "project/application or project/infrastructure and depend on ports instead. A domain "
-            "type that needs to describe something a library models — a chat turn, a tool call — "
-            "gets its own dataclass here, and the adapter translates."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/domain/ports.py",
-            "scripts/validate_architecture.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_architecture.py",
-        "likely_fix_shape": (
-            "Move the external dependency behind a domain port or relocate the behavior "
-            "into application or infrastructure."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_architecture.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_architecture.py passes and the domain module "
-            "contains no framework or infrastructure imports."
-        ),
-    },
-    "arch.infrastructure.no_forbidden_import": {
-        "meaning": (
-            "An infrastructure module imported runtime assembly or launcher code directly, "
-            "which couples adapters back into the composition-root entrypoint flow."
-        ),
-        "suggested_fix": (
-            "Keep infrastructure on reusable adapter surfaces. Move wiring logic back into "
-            "project.core.composition_root, project.core.service_registration, or launcher code "
-            "instead of importing those modules from infrastructure."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/core/composition_root.py",
-            "project/core/service_registration.py",
-            "scripts/validate_architecture.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_architecture.py",
-        "likely_fix_shape": (
-            "Replace the runtime-assembly import with an injected dependency, typed setting, "
-            "or a helper that lives outside the composition-root and launcher modules."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_architecture.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_architecture.py passes and the infrastructure module "
-            "no longer imports composition-root, service-registration, lifecycle, or launcher modules."
-        ),
-    },
-    "arch.syntax_error": {
-        "meaning": (
-            "A Python source file under validation could not be parsed because the file "
-            "contains a SyntaxError. validate_architecture.py emits this as a structured "
-            "issue rather than crashing so the agent loop sees a normal rule_id payload."
-        ),
-        "suggested_fix": (
-            "Open the file at the reported line and repair the syntax. The validator will "
-            "continue past this file once it parses cleanly; do not widen scope to other modules."
-        ),
-        "read_first": [
-            "the file referenced by the issue",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_architecture.py",
-        "likely_fix_shape": (
-            "Restore valid Python syntax on the reported line — close brackets, fix indentation, "
-            "or revert the partial edit that introduced the parse error."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_architecture.py",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once the file parses cleanly. Other architecture issues (if any) "
-            "surface only after the syntax error is resolved."
-        ),
-    },
-    "arch.read_error": {
-        "meaning": (
-            "A Python source file could not be decoded as UTF-8 by validate_architecture.py. "
-            "Surfaced as a structured issue so the agent loop can recover."
-        ),
-        "suggested_fix": (
-            "Re-save the file as UTF-8, or remove the binary content that slipped into a .py path."
-        ),
-        "read_first": [
-            "the file referenced by the issue",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_architecture.py",
-        "likely_fix_shape": ("Restore valid UTF-8 encoding on the reported file."),
-        "next_checks": [
-            "uv run python scripts/validate_architecture.py",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once the file is readable. No other architecture rule applies "
-            "until the file parses."
-        ),
-    },
-}
+_ARCHITECTURE_RULE_PLAYBOOKS = read_playbooks(__file__)
 
 
 # Return the canonical layer rules with runtime enforcement separated from guidance-only constraints.

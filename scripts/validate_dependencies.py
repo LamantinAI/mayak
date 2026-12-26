@@ -16,7 +16,7 @@ from typing import Sequence
 
 from validation_support.dynamic_imports import dynamic_import_targets
 from validation_support.rendering import render_json
-from validation_support.validator_contract import build_validator_issue_payload
+from validation_support.validator_contract import build_validator_issue_payload, read_playbooks
 
 # Absolute repository root scanned by this validator.
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -27,55 +27,7 @@ RUNTIME_PACKAGE = "project"
 # Top-level modules that live in this repository rather than in a distribution.
 FIRST_PARTY_ROOTS = frozenset({"project"})
 
-_DEPENDENCIES_RULE_PLAYBOOKS: dict[str, dict[str, object]] = {
-    "dependencies.undeclared_import": {
-        "meaning": (
-            "A module under project/ imports a third-party package that is not among the "
-            "project's declared dependencies. It resolves today only because something else "
-            "pulled it in transitively — a version bump of that other package can remove it "
-            "and break the service at import time, with every gate still green."
-        ),
-        "suggested_fix": (
-            "Add the providing distribution to [project].dependencies in pyproject.toml and "
-            "re-lock with `uv lock`, or stop importing it from runtime code."
-        ),
-        "read_first": [
-            "pyproject.toml",
-            "the file referenced by the issue",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_dependencies.py",
-        "likely_fix_shape": "One new entry in [project].dependencies plus a refreshed uv.lock.",
-        "next_checks": [
-            "uv lock",
-            "uv run python scripts/validate_dependencies.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop once every third-party import under project/ maps to a declared dependency."
-        ),
-    },
-    "dependencies.unresolvable_import": {
-        "meaning": (
-            "A module under project/ imports a top-level name that is neither part of the "
-            "standard library, nor first-party, nor provided by any installed distribution."
-        ),
-        "suggested_fix": (
-            "Install and declare the package that provides it, or fix the import if the name "
-            "is a typo or a leftover from removed code."
-        ),
-        "read_first": [
-            "the file referenced by the issue",
-            "pyproject.toml",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_dependencies.py",
-        "likely_fix_shape": "Remove the dead import, or add the missing dependency and sync.",
-        "next_checks": [
-            "uv sync --frozen",
-            "uv run python scripts/validate_dependencies.py",
-        ],
-        "stop_widening_condition": "Stop once the import resolves to an installed distribution.",
-    },
-}
+_DEPENDENCIES_RULE_PLAYBOOKS = read_playbooks(__file__)
 
 
 # One runtime import that no declared dependency accounts for.

@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from validation_support.validator_contract import build_validator_issue_payload
+from validation_support.validator_contract import build_validator_issue_payload, read_playbooks
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -60,116 +60,7 @@ _RESOURCE_MODULES = {
     "create_async_engine": "sqlalchemy",
 }
 
-_RUNTIME_OWNERSHIP_RULE_PLAYBOOKS = {
-    "runtime_ownership.env_access_restricted": {
-        "meaning": (
-            "Direct os.getenv or os.environ access escaped the approved configuration zones."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/core/config.py",
-            "scripts/validate_runtime_ownership.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_runtime_ownership.py",
-        "likely_fix_shape": (
-            "Move the env read into project.core.config* or an explicit allowlist module and "
-            "flow the value through typed settings instead of reading it in runtime logic."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_runtime_ownership.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once validate_runtime_ownership.py passes and the env access lives in "
-            "an approved configuration path."
-        ),
-    },
-    "runtime_ownership.app_state_services_write_restricted": {
-        # Assignment only: `services["x"] = ...`, setattr() and .update() are not recognised, and
-        # no agent has been seen writing them. A form earns a rule when a real defect uses it.
-        "meaning": (
-            "A module outside the canonical runtime wiring path assigned app.state.services."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/core/composition_root.py",
-            "scripts/validate_runtime_ownership.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_runtime_ownership.py",
-        "likely_fix_shape": (
-            "Move the app.state.services assignment back into the composition root or test "
-            "fixture path instead of mutating it in runtime leaf modules."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_runtime_ownership.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once app.state.services is assigned only in the canonical wiring path "
-            "or tests."
-        ),
-    },
-    "runtime_ownership.shared_resource_creation_restricted": {
-        "meaning": (
-            "A shared long-lived runtime resource was created outside the canonical wiring or "
-            "lifecycle path."
-        ),
-        "read_first": [
-            "AGENTS.md",
-            "project/core/composition_root.py",
-            "project/core/lifecycle.py",
-            "scripts/validate_runtime_ownership.py",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_runtime_ownership.py",
-        "likely_fix_shape": (
-            "Create the shared resource in the composition root or lifecycle manager and inject "
-            "it through the existing wiring flow instead of constructing it in endpoints or services."
-        ),
-        "next_checks": [
-            "uv run python scripts/validate_runtime_ownership.py",
-            "make quality-gates",
-        ],
-        "stop_widening_condition": (
-            "Stop widening once shared resource construction occurs only in canonical runtime "
-            "ownership files or tests."
-        ),
-    },
-    "runtime_ownership.syntax_error": {
-        "meaning": (
-            "A Python source file under runtime-ownership scan could not be parsed because it "
-            "contains a SyntaxError. Surfaced as a structured issue so the agent loop sees a "
-            "normal rule_id payload."
-        ),
-        "suggested_fix": (
-            "Open the file at the reported line and repair the syntax. Other runtime-ownership "
-            "rules apply only after parsing succeeds."
-        ),
-        "read_first": [
-            "the file referenced by the issue",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_runtime_ownership.py",
-        "likely_fix_shape": ("Restore valid Python syntax on the reported line."),
-        "next_checks": [
-            "uv run python scripts/validate_runtime_ownership.py",
-        ],
-        "stop_widening_condition": ("Stop widening once the file parses cleanly."),
-    },
-    "runtime_ownership.read_error": {
-        "meaning": (
-            "A Python source file could not be decoded as UTF-8 by validate_runtime_ownership.py."
-        ),
-        "suggested_fix": ("Re-save the file as UTF-8."),
-        "read_first": [
-            "the file referenced by the issue",
-        ],
-        "smallest_command_to_rerun": "uv run python scripts/validate_runtime_ownership.py",
-        "likely_fix_shape": ("Restore valid UTF-8 encoding."),
-        "next_checks": [
-            "uv run python scripts/validate_runtime_ownership.py",
-        ],
-        "stop_widening_condition": ("Stop widening once the file is readable."),
-    },
-}
+_RUNTIME_OWNERSHIP_RULE_PLAYBOOKS = read_playbooks(__file__)
 
 
 @dataclass(slots=True)
