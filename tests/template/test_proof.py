@@ -99,7 +99,62 @@ def test_restored_mtime_cannot_revalidate_receipt(
     source.write_text("x=1")
     report = Path("coverage.xml")
     report.write_text("<coverage/>")
+    fingerprint = getattr(verify, "coverage_fingerprint", lambda _: "old")
+    report.with_suffix(".proof").write_text(
+        json.dumps({"digest": fingerprint(report), "calls": []})
+    )
+    assert verify._stale_report(report, {str(source)}) is None
     old = source.stat()
     source.write_text("x=2")
     os.utime(source, ns=(old.st_atime_ns, old.st_mtime_ns))
     assert verify._stale_report(report, {str(source)})
+
+
+def test_external_db_never_stops_a_local_stack(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.db import stack
+
+    monkeypatch.setenv("TEST_DATABASE_URL", "unused")
+    monkeypatch.setattr(stack, "_compose", lambda *args: pytest.fail("unrelated local down"))
+    assert stack.stop() == 0
+
+
+def test_another_container_cannot_replace_the_e2e_result(tmp_path: Path) -> None:
+    from scripts.run_all_tests import TestStep, _run_command_capturing_e2e_summary
+
+    path = tmp_path / "proof"
+    step = TestStep(
+        name="functional",
+        command=(
+            sys.executable,
+            "-c",
+            "print('tests-1 | MAYAK_E2E_SUMMARY: {\"passed\": 1}');print('test-app-1 | MAYAK_E2E_SUMMARY: {\"passed\": 2}')",
+        ),
+        cwd=tmp_path,
+        env=dict(os.environ),
+    )
+    _run_command_capturing_e2e_summary(step, path)
+    assert json.loads(path.read_text()) == {"passed": 1}
+
+
+def test_cleanup_failure_is_visible(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts import run_all_tests as runner
+
+    monkeypatch.setattr(runner, "_ensure_functional_env", lambda: None)
+    monkeypatch.setattr(runner, "_run_command", lambda step: None)
+
+    def failed(command: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        assert "down" in command
+        if kwargs["check"]:
+            raise subprocess.CalledProcessError(1, command)
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(subprocess, "run", failed)
+    with pytest.raises(subprocess.CalledProcessError):
+        runner._run_functional_step(
+            runner.TestStep(
+                name="functional",
+                command=("unused",),
+                env={"POSTGRES_ENABLED": "true"},
+                cwd=runner.ROOT_DIR,
+            )
+        )

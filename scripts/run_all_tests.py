@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import shutil
 import re
 import tempfile
@@ -36,9 +37,12 @@ COVERAGE_FLOOR_PERCENT = 60
 
 
 # Compose otherwise names every checkout's stack 'functional'; teardown can remove another's.
+_RUN = os.environ.get("GITHUB_RUN_ID") or secrets.token_hex(6)
+
+
 def functional_compose_project() -> str:
     digest = zlib.crc32(str(ROOT_DIR).encode("utf-8"))
-    return f"functional-{digest}"
+    return f"functional-{digest}-{_RUN}"
 
 
 # Shell POSTGRES_* values override Compose's functional env file and can break its login.
@@ -272,10 +276,10 @@ def _run_functional_step(step: TestStep) -> None:
         raise
     finally:
         subprocess.run(
-            (*compose, "down", "-v", "--remove-orphans"),
+            (*compose, "down", "-v", "--remove-orphans", "--rmi", "local"),
             cwd=FUNCTIONAL_DIR,
             env=step.env,
-            check=False,
+            check=True,
         )
 
 
@@ -300,12 +304,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             report = ROOT_DIR / "coverage.xml"
             proof = report.with_suffix(".proof")
             proof.unlink(missing_ok=True)
+            snapshot = coverage_fingerprint()
             with tempfile.TemporaryDirectory() as work:
                 calls = Path(work) / "calls"
                 assert step.env is not None
                 from dataclasses import replace
 
                 _run_command(replace(step, env=dict(step.env) | {"MAYAK_HTTP_CALLS": str(calls)}))
+                if coverage_fingerprint() != snapshot:
+                    raise RuntimeError(
+                        "Python sources changed during measurement. Run the suite again."
+                    )
                 proof.write_text(
                     json.dumps(
                         {

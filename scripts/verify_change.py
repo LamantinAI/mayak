@@ -90,15 +90,25 @@ def needs_e2e(base: str) -> bool:
     return _needs_e2e(_working_diff(base)[1])
 
 
-def coverage_fingerprint(report: Path) -> str:
+def coverage_fingerprint(report: Path | None = None) -> str:
     digest = hashlib.sha256()
     for path in [
-        report,
+        *([report] if report else []),
         *sorted(Path("project").rglob("*.py")),
         *sorted(Path("tests").rglob("*.py")),
     ]:
         digest.update(str(path).encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def _receipt(report: Path) -> dict[str, object]:
+    try:
+        data = json.loads(report.with_suffix(".proof").read_text())
+    except (OSError, ValueError):
+        return {}
+    if isinstance(data, dict) and data.get("digest") == coverage_fingerprint(report):
+        return data
+    return {}
 
 
 def unexercised_handlers(report: Path) -> tuple[int, list[str]]:
@@ -111,11 +121,9 @@ def unexercised_handlers(report: Path) -> tuple[int, list[str]]:
         }
         for item in ElementTree.parse(report).findall(".//class")
     }
-    proof = report.with_suffix(".proof")
-    receipt = json.loads(proof.read_text()) if proof.exists() else {}
-    calls = (
-        receipt.get("calls", []) if receipt.get("digest") == coverage_fingerprint(report) else []
-    )
+    calls = _receipt(report).get("calls")
+    if not isinstance(calls, list):
+        calls = []
     count = 0
     missing = []
     for path in sorted(Path("project/infrastructure/api/endpoints").rglob("*.py")):
@@ -246,10 +254,7 @@ def _stale_report(report: Path, paths: set[str]) -> str | None:
     newest = max(changed, key=lambda path: path.stat().st_mtime, default=None)
     if not report.is_file() or (newest and newest.stat().st_mtime > report.stat().st_mtime):
         return str(newest or "the change")
-    proof = report.with_suffix(".proof")
-    if not proof.exists() or json.loads(proof.read_text()).get("digest") != coverage_fingerprint(
-        report
-    ):
+    if not _receipt(report):
         return "the measured source snapshot"
     return None
 

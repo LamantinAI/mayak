@@ -160,8 +160,11 @@ jobs:
 
       - name: Tear down the functional stack
         if: always()
-        working-directory: tests/functional
-        run: docker compose down -v --remove-orphans
+        run: |
+          test -f tests/functional/.env || exit 0
+          project="$(uv run python -c 'from scripts.run_all_tests import functional_compose_project; print(functional_compose_project())')"
+          cd tests/functional
+          docker compose -p "$project" -f docker-compose.yml -f docker-compose.postgres.yml down -v --remove-orphans --rmi local
 
   # A project made from this template today: its identity replaced, the reference vertical taken
   # out by the script `make init-project` runs, its inherited Python counted against a ceiling,

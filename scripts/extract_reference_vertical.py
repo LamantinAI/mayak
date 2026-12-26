@@ -91,7 +91,7 @@ LIVE_REFERENCES = (
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "1ff426f2ce1f3e65b45ba1eb84ccbfc164405a52136df0c393630e6826c7aba4",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "f007f9ec2517be77929fd3abdccad68df743c40b7e57b3b77f722161406baa92",
+    "scripts/extract_reference_vertical.py": "8f10d9102f3e9367b89a5b2c14e160452e6bc3c5567a3ad48e050a84612e5cdf",
     "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
     "tests/template/test_agent_onboarding.py": "1f3b2bd5e4942b20b539332536e257f600eb5f6f68bd99511b6ae60d9251f701",
     "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
@@ -104,7 +104,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
     "tests/template/test_previous_release_recipe.py": "26e55c88e48f7c5348cba772523a8cfa03a89a8492e5ccd6b6fad87aa1c92623",
     "tests/template/test_product_line_count.py": "81c2fe58d852aa1fd3187c8ba13d4d864ba16d5493b80f1173967e3557ef69b0",
-    "tests/template/test_proof.py": "4ce081c861aca10eae3bf6a11d144b00d1b774dcbbbf1eb2f87517151cb4c8fc",
+    "tests/template/test_proof.py": "80f75f1616055e69bdbd2ee029540daee7d6d1c13b4095680b2f42fb6a1b05c8",
     "tests/template/test_run_all_tests.py": "d6de51619ee8f7e9b259392f702ef2b8eabddcd5078ee76f7c94b1dbfac34254",
     "tests/template/test_run_mutations.py": "b1c1b62427fd85ac8841dfc70aee0a050b8af974dafddb26996ee27d5a50c27a",
     "tests/template/test_serve_target.py": "1fd192103c84b755ebf7dd18ba4718a4c96cb29e8cc8d93ad37ce1fb8fb28cb1",
