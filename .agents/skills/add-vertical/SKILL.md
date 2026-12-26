@@ -345,6 +345,7 @@ the vertical without appearing below — trust that test, and the table it check
 | `tests/application/test_trace_formatter_failure_visibility.py` | a fixture span name and path in recorded NDJSON |
 | `scripts/extract_reference_vertical.py` | the script that takes the vertical out; it removes itself |
 | `scripts/check_product_from_template.py` | the template's check of a project made from it; removed with the vertical |
+| `tests/template/test_bootstrap_guards.py` | checks preservation of product text containing a sample path during extraction |
 | `tests/template/test_extract_reference_vertical.py` | tests the extraction; `tests/template` goes with the vertical |
 | `tests/template/test_previous_release_recipe.py` | probes the previous release through the sample's HTTP routes and table; `tests/template` goes with the vertical |
 

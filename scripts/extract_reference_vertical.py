@@ -89,9 +89,9 @@ LIVE_REFERENCES = (
 # is not in it, or one in it whose bytes differ, stops the extraction. Regenerate with
 # --print-manifest after editing any of them; tests/template fails while it is stale.
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
-    "docs/mutations/reference_task.json": "1ff426f2ce1f3e65b45ba1eb84ccbfc164405a52136df0c393630e6826c7aba4",
+    "docs/mutations/reference_task.json": "8294337419db47053dc8584f33c08a6a8f72da63bd7b69a7ccddb25185ee7f22",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "8f10d9102f3e9367b89a5b2c14e160452e6bc3c5567a3ad48e050a84612e5cdf",
+    "scripts/extract_reference_vertical.py": "ab210473fbf3f235ff7c70f43f87cc71209fcc3c7a05e1741fa541838a1ce729",
     "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
     "tests/template/test_agent_onboarding.py": "1f3b2bd5e4942b20b539332536e257f600eb5f6f68bd99511b6ae60d9251f701",
     "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
@@ -356,7 +356,7 @@ CUT_SHA256: dict[str, str] = {
     'docs/agent_rules.md: - **New service.** Create a repository with GitHub’s template action, then run `make bootstrap NAME="Service Name" DOMAIN="What it does" DB=postgres` (or `DB=none`). Bootstrap checks readiness and leaves the result for review.': "39a5ce93e62ce55ad01787cfc13564ea983f82cb97785c0708908287b19a152b",
     ".agents/skills/add-vertical/SKILL.md: # Add Vertical": "ea123ba5901f1bcc464ff4cb4060688b2793f1870dfead15c1b909435f86c289",
     ".github/workflows/ci.yml:   # A project made from this template today: its identity replaced, the reference vertical taken": "55b36f3e5e38d563f0a2630cc6834b7073ebc65d1dc97b3b08730aed7278b550",
-    ".agents/skills/add-vertical/SKILL.md: ## Deleting the reference vertical": "f349a25c3d6c429e031156eb2d38f96ba0d00d26b461e3ae601c55c0c8929380",
+    ".agents/skills/add-vertical/SKILL.md: ## Deleting the reference vertical": "6c9cf15f9a41bba900a9371236ecb26ad92092e19e62c50a8ceccadc5835c6e7",
 }
 
 

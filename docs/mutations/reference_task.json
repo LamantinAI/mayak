@@ -394,8 +394,8 @@
    "id": "create_answers_200",
    "kind": "http",
    "file": "project/infrastructure/api/endpoints/reference_tasks.py",
-   "find": "status_code=http_status.HTTP_201_CREATED)",
-   "replace": "status_code=http_status.HTTP_200_OK)",
+   "find": "status_code=http_status.HTTP_201_CREATED,",
+   "replace": "status_code=http_status.HTTP_200_OK,",
    "breaks": "a create answers 200 instead of 201",
    "expect": [
     "test_a_created_task_answers_201_and_reads_back",
