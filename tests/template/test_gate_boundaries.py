@@ -89,3 +89,34 @@ def test_move_destination_is_guarded() -> None:
         cwd=ROOT,
     )
     assert json.loads(output)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_mypy_selects_new_suites() -> None:
+    import shlex
+
+    command = subprocess.check_output(
+        ["make", "--no-print-directory", "-n", "gate-types"], cwd=ROOT, text=True
+    )
+    words = shlex.split(command)
+    suite = Path("tests/business/test_ship.py")
+    assert any(Path(target) in suite.parents for target in words[words.index("mypy") + 1 :])
+
+
+def test_merge_generated_from_template_typechecks(tmp_path: Path) -> None:
+    import shutil
+    import sys
+
+    from alembic.script import ScriptDirectory
+
+    (tmp_path / "versions").mkdir()
+    shutil.copy(ROOT / "alembic/script.py.mako", tmp_path)
+    graph = ScriptDirectory(str(tmp_path))
+    parents = ("branch1", "branch2")
+    for revision in parents:
+        graph.generate_revision(revision, "example", head="base")
+    merged = graph.generate_revision("merged", "example", head=parents)
+    assert merged and merged.module.down_revision == parents
+    result = subprocess.run(
+        [sys.executable, "-m", "mypy", merged.path], cwd=ROOT, text=True, capture_output=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

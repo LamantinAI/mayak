@@ -91,7 +91,7 @@ LIVE_REFERENCES = (
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "8294337419db47053dc8584f33c08a6a8f72da63bd7b69a7ccddb25185ee7f22",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "4c78b10e7adb8582849087d6a89109e180fe4fe7bc4611dcf231c9b5f36bfaa7",
+    "scripts/extract_reference_vertical.py": "e68444173175a1aba9a061f9221ee37acb2f1985c734378aaed0d2caed655669",
     "scripts/run_mutations.py": "75a425c348932c02ab46e34db1e37e43c4f23c817ab94fb1a2d60f5433808d36",
     "tests/template/test_agent_onboarding.py": "1f3b2bd5e4942b20b539332536e257f600eb5f6f68bd99511b6ae60d9251f701",
     "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
@@ -99,7 +99,7 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_doctor_ai_context.py": "0b5888edd08358fa77147667a6f5f2ebc93942e805ef2f25a8122d7d7c467a4d",
     "tests/template/test_extract_reference_vertical.py": "4cf5059298074fb657eeb7ab2254452c87baebf7adb0bf9f6b7c495d94029cb4",
     "tests/template/test_functional_cleanup.py": "b5a584623d25e38ba207efea37351ca510b576c381393b6ff6fbdb7508a8af54",
-    "tests/template/test_gate_boundaries.py": "7cba2048452da3c458ae37099e8fd44a6db965b8d4a5e32988bba5b13afd8242",
+    "tests/template/test_gate_boundaries.py": "e7f914e18b0692a4390185b780ec70fed50b8db5cf4922bb584475c527ef7430",
     "tests/template/test_gate_recipes.py": "12f538fddb03c38fcae5a98517411832939c7f3ae3877c0c15958bd8af4829ba",
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
     "tests/template/test_previous_release_recipe.py": "26e55c88e48f7c5348cba772523a8cfa03a89a8492e5ccd6b6fad87aa1c92623",
