@@ -65,7 +65,9 @@ make, not inherit.
 
 ## Quick start
 
-Use Python 3.13+ (toolchain `3.13`), [uv](https://docs.astral.sh/uv/), Git and Make. PostgreSQL and Docker end-to-end
+The language floor is 3.13. Later interpreters require compatible wheels for the lock, including
+`psycopg-binary` even with `DB=none`. For example, 3.3.4 has no cp315 wheel for macOS arm64.
+Use the tested Python `3.13` toolchain, [uv](https://docs.astral.sh/uv/), Git and Make. PostgreSQL and Docker end-to-end
 tests use Docker with the Compose plugin.
 
 Create a repository with **Use this template** on GitHub, then:
@@ -141,7 +143,9 @@ diagnosis. `make doctor` is available on its own.
 
 The full gate includes the **db tier**. It tests queries and schema changes against disposable
 PostgreSQL. You can set `TEST_DATABASE_URL` to a PostgreSQL test database you control. A stateless
-project skips the db tier. A host HTTP test must execute the body of every handler. Docker E2E runs separately and lists any product test files in the image. A clean repository without an integration branch still checks routes and the image; pass `DIFF_COMPARE_BRANCH=<starting commit>` to measure committed changes.
+project skips the db tier. A host HTTP test must execute the body of every handler.
+Keep `coverage.xml` with its local `coverage.proof` (FastAPI dispatch events and a digest of
+the XML and Python sources). Re-run `make gate-tests` if either is missing or stale. Docker E2E runs separately and lists any product test files in the image. A clean repository without an integration branch still checks routes and the image; pass `DIFF_COMPARE_BRANCH=<starting commit>` to measure committed changes.
 Use `make verify E2E=1` to request it for a diff that would otherwise skip it.
 For a committed change, pass `make verify DIFF_COMPARE_BRANCH=<baseline>`. The command labels
 zero measured lines as skipped, and its `verify: scope:` line names what it measured:

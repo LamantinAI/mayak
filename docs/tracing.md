@@ -19,10 +19,10 @@ keyboard: `make format-trace ARGS="<logfile>"` (a local file) or `make logs` (a 
   `(span.finish)`. The reader never fabricates a summary. Trace
   summaries are prepended to the log file on application shutdown when deep trace is enabled.
 - `make logs` renders the running container's semantic log as a trace tree; `make logs-raw` dumps
-  the raw NDJSON under `logs/`, for grepping instead of reading. Both pass `-p $(WORKTREE_PROJECT)`,
-  the Compose project `make db-up-worktree` creates, so they read this checkout's own containers and
-  not a sibling worktree's. `LINES=N` limits how far back to read; `ARGS="--trace <ID>"` narrows to
-  one request.
+  the raw NDJSON under `logs/`. Both read the default Compose project for this directory.
+  For a custom `docker compose -p NAME`, pass `LOGS_PROJECT=NAME` to Make.
+  `db-up-worktree` starts the database only. `LINES=N` limits how far back to read;
+  `ARGS="--trace <ID>"` narrows to one request.
 
 ## Reading the request you just made
 
@@ -36,8 +36,11 @@ render shows that one; a line under the tree counting the hidden traces is the o
    response's `x-request-id` header or the `trace_id` of its NDJSON lines; the tree prints eight
    characters of it. Supply more characters if the prefix matches multiple traces.
 
-`ENABLE_FULL_TRACE=true` also writes prompts and completions to `logs/<ts>_pid<PID>.ndjson`. The
-spans do not need it, and what lands there is what users typed — ADR-013.
+`ENABLE_FULL_TRACE=true` writes prompts and completions only to the per-run file
+`logs/<timestamp>_pid<PID>_<nonce>.ndjson`. Console events keep timing and counters.
+If opening the file fails, check stderr. The service can continue with console logs alone.
+On POSIX the retention limit counts closed Mayak files. Current writers hold an advisory lock;
+without POSIX locking, arrange external retention. Treat the files as user data (ADR-013).
 
 ## Filtering to real failures
 
@@ -46,8 +49,8 @@ Filter with `"outcome":"server_error"` in `request.summary`. `client_error` is 4
 HTTP request, uvicorn's graceful-shutdown timeout cancelling its task; `KeyboardInterrupt` and
 `SystemExit` take the same path, logged at WARNING. Narrow to HTTP traffic with
 `"span_name":"http_request"` — those summaries carry `status_code`. The summary emitted for
-`application_lifecycle` at shutdown has no HTTP result and so reports `ok` whatever happened during
-the run; read its `error_count` instead.
+`application_lifecycle` at shutdown has no HTTP status. Check its outcome, `error_count` and
+the worker cleanup event. A hard shutdown may leave no summary.
 
 ## Span names
 

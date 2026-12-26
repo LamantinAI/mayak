@@ -25,7 +25,7 @@ Update the locked certifi version without a general dependency refresh. A fresh 
 
 ## Acceptance
 
-1. A fresh Git-template copy boots with both profiles. The product title and version appear in OpenAPI and health, the demo routes are gone and a second bootstrap preserves local credentials. A canonical upstream clone stays unchanged on refusal.
+1. A fresh Git-template copy boots with both profiles. OpenAPI shows the product title and version, health returns the same version, the demo routes are gone and a second bootstrap preserves local credentials. A canonical upstream clone stays unchanged on refusal.
 2. Two isolated checkouts migrate and serve concurrently. A disabled database makes zero Docker calls. No app or database port is published on a non-loopback interface by default.
 3. An untracked, untested endpoint fails diff verification. A test covering it turns verification green. The Git index is byte-for-byte unchanged by coverage measurement.
 4. Deliberately missing Docker gives a diagnosis with a recovery command, without running the full test suite twice. Template and generated products pass strict gates and profile-appropriate E2E on a Docker-capable host.
