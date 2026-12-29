@@ -1,6 +1,6 @@
 [project]
 name = "mayak"
-version = "1.3.9"
+version = "1.4.0"
 description = "Reusable AI-friendly FastAPI backend template (Mayak)."
 license = "MIT"
 license-files = ["LICENSE"]
@@ -56,7 +56,14 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["project"]
+dev-mode-dirs = ["."]
+only-include = ["project", "alembic/versions"]
+sources = {"alembic/versions" = "project/alembic/versions"}
+
+# The wheel has no checkout next to it. Keep the same version and placeholder checks.
+[tool.hatch.build.targets.wheel.force-include]
+"pyproject.toml" = "project/pyproject.toml"
+".env.sample" = "project/.env.sample"
 
 [tool.uv]
 package = true

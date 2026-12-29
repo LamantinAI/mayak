@@ -15,16 +15,18 @@ from project.core.config_settings_core import (
 from project.core.config_settings_agent import AgentSettings
 from project.core.config_settings_observability import ObservabilitySettings
 
-# Resolved from __file__ rather than the working directory: the container starts the app from
-# /app with the sources at /app/project/, and a relative path would break under any other cwd.
-_PYPROJECT_PATH = Path(__file__).resolve().parents[2] / "pyproject.toml"
+# Wheels bundle the manifest, sample and revisions inside the package. Source checkouts
+# and the runtime image keep them beside it. The launch directory can be unrelated.
+_PACKAGE = Path(__file__).resolve().parents[1]
+RESOURCE_ROOT = _PACKAGE if (_PACKAGE / "pyproject.toml").is_file() else _PACKAGE.parent
+_PYPROJECT_PATH = RESOURCE_ROOT / "pyproject.toml"
 
 # Reported when the manifest cannot be read, so the app starts and says so.
 _UNKNOWN_APP_VERSION = "0.0.0+unknown"
 
 # Resolved from __file__ for the same reason as the manifest above: the container starts from /app.
 # `.dockerignore` excludes `.env` and not `.env.sample`, so the file is present in the image too.
-_ENV_SAMPLE_PATH = Path(__file__).resolve().parents[2] / ".env.sample"
+_ENV_SAMPLE_PATH = RESOURCE_ROOT / ".env.sample"
 
 _SECRET_KEY_MARKERS = ("PASSWORD", "API_KEY", "SECRET", "TOKEN")
 
@@ -120,6 +122,9 @@ class Settings:
         self.server = ServerSettings()
         self.postgres = PostgresSettings()
         self.agent = AgentSettings()
+        # A wheel can launch from an empty directory. Explicit overrides stay relative to cwd.
+        if RESOURCE_ROOT == _PACKAGE and "prompts_dir" not in self.agent.model_fields_set:
+            self.agent.prompts_dir = _PACKAGE / "prompts"
         self.observability = ObservabilitySettings()
 
     def validate_runtime(self) -> None:

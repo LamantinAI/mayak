@@ -54,9 +54,9 @@ SAMPLE_SHA256: dict[str, str] = {
     "project/application/reference_task_dtos.py": "ef14360df96c18f5389eb2e84f3f76d30d629fb132e96b1919b83ac355840687",
     "project/infrastructure/persistence/reference_task_repository.py": "052f70df6662aebe3d434b3bfe39150ee6226732e5be69a8ccc9590447b843cf",
     "project/infrastructure/api/endpoints/reference_tasks.py": "30416396f06f2ee4166b384243478abb31bfa661b10bf5ee5cf7bbd375db00f2",
-    "tests/application/test_reference_task_vertical.py": "52062766c525d6de2b75d80a58af05b85eafabfa60a52883797ef1a3b9dd9c91",
+    "tests/application/test_reference_task_vertical.py": "5b30bf401677ef807bb9dc3924e07db5bacc22ca41f382903d77f5ed774c8c3a",
     "tests/db/test_reference_task_repository.py": "1c15da5bb2e391e715b7b183b2276ba85914e643502c3ff985fd7bd98cf0c0c8",
-    "tests/db/test_reference_tasks_api.py": "98bd554e9474e9d9151b92303ef27be5bdf0fd3c8057e30b71b389869d906ba9",
+    "tests/db/test_reference_tasks_api.py": "a959c643908f55ee4514c0a09ac84740b4e1e6f68edc1b3bdf10d941f55117a4",
     "tests/functional/src/test_reference_tasks_api.py": "fa54fafdc5361aedc71c7ee27c0310dfe8fc13a42aa77c3b59ea125ebe56bc5a",
 }
 
@@ -91,7 +91,7 @@ LIVE_REFERENCES = (
 TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "docs/mutations/reference_task.json": "8294337419db47053dc8584f33c08a6a8f72da63bd7b69a7ccddb25185ee7f22",
     "scripts/check_product_from_template.py": "8f1aca6d39fa613940194ba1965abf7c73037c7d33dd0858005f16791ac3f951",
-    "scripts/extract_reference_vertical.py": "f8824b653cec0b4a569a6d8168c55a6d37ef3eb8a39e526692c261960a56722a",
+    "scripts/extract_reference_vertical.py": "5abe48629635503b63cf21927f66fb228b306c2ebdaba7c4192d178aefb12675",
     "scripts/run_mutations.py": "2f460e3430bc7f632c63e18ab2d9184ebc2004da4a083f0011e44860e7520893",
     "tests/template/test_agent_onboarding.py": "1f3b2bd5e4942b20b539332536e257f600eb5f6f68bd99511b6ae60d9251f701",
     "tests/template/test_bootstrap_guards.py": "8d3b20823b179014c5407859e88e6c5a64d0d3f1355fa172c0984c912ad69c4f",
@@ -100,9 +100,9 @@ TEMPLATE_ONLY_SHA256: dict[str, str] = {
     "tests/template/test_extract_reference_vertical.py": "4cf5059298074fb657eeb7ab2254452c87baebf7adb0bf9f6b7c495d94029cb4",
     "tests/template/test_functional_cleanup.py": "b5a584623d25e38ba207efea37351ca510b576c381393b6ff6fbdb7508a8af54",
     "tests/template/test_gate_boundaries.py": "e7f914e18b0692a4390185b780ec70fed50b8db5cf4922bb584475c527ef7430",
-    "tests/template/test_gate_recipes.py": "12f538fddb03c38fcae5a98517411832939c7f3ae3877c0c15958bd8af4829ba",
+    "tests/template/test_gate_recipes.py": "d9907b7fffbd42568ec4fa725569941277124bb23667e1e0f6f2e1c884cac136",
     "tests/template/test_optional_postgres_tooling.py": "efe50706fb2b2883da8aef28bb28868bfcaeb6c64d209371d4a15528ccee2f61",
-    "tests/template/test_previous_release_recipe.py": "26e55c88e48f7c5348cba772523a8cfa03a89a8492e5ccd6b6fad87aa1c92623",
+    "tests/template/test_previous_release_recipe.py": "f3a04f56dd9f72fbb8724a97742bd1c0dd75aa757f633b7121338cfbc37715d0",
     "tests/template/test_product_line_count.py": "81c2fe58d852aa1fd3187c8ba13d4d864ba16d5493b80f1173967e3557ef69b0",
     "tests/template/test_proof.py": "80f75f1616055e69bdbd2ee029540daee7d6d1c13b4095680b2f42fb6a1b05c8",
     "tests/template/test_run_all_tests.py": "d6de51619ee8f7e9b259392f702ef2b8eabddcd5078ee76f7c94b1dbfac34254",

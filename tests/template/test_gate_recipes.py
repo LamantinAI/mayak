@@ -979,3 +979,17 @@ class TestAuditDepsAuditsOnlyAnExportThatSucceeded:
         assert (result.returncode == 0) is passes, result.stdout + result.stderr
         assert bool(runs) is audited
         assert all("--with pip-audit==" in line for line in runs), runs
+
+
+def test_installed_prompt_default_preserves_an_explicit_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from project.core import config_runtime
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config_runtime, "RESOURCE_ROOT", config_runtime._PACKAGE)
+    monkeypatch.delenv("AGENT_PROMPTS_DIR", raising=False)
+    default = config_runtime.Settings().agent
+    assert (default.prompts_dir / default.system_prompt_name).is_file()
+    monkeypatch.setenv("AGENT_PROMPTS_DIR", "custom")
+    assert config_runtime.Settings().agent.prompts_dir == Path("custom")

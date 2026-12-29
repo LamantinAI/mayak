@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from scripts.check_product_from_template import copy_checkout, hermetic_env
+from scripts.validate_migrations import postgres_is_enabled
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _RECIPE = _REPO_ROOT / "docs" / "recipes" / "release-and-rollback.md"
@@ -253,6 +254,8 @@ _SERVE = f'{_DEPLOYED}, APP_STARTUP_MODE = "serve"'
 _MIGRATES_ON_START = _DEPLOYED
 
 
+# Read the checkout profile at collection, before the per-test settings override.
+@pytest.mark.skipif(not postgres_is_enabled(), reason="previous-release migrations need PostgreSQL")
 @pytest.mark.integration
 class TestThePreviousReleaseCheck:
     def test_a_serve_only_image_reads_and_writes_after_an_expand_migration(
@@ -299,29 +302,6 @@ class TestThePreviousReleaseCheck:
 
         assert (code, verdict) == (0, "previous-release: PASS (git-commit, read-write)")
 
-    def test_a_commit_without_its_start_command_is_a_manifest_error(
-        self, releases: Releases
-    ) -> None:
-        manifest = f'kind = "git"\ncommit = "{releases.commit}"\nmigrate = ["true"]\n'
-        code, (verdict, *_) = _check(releases.nullable, manifest)
-
-        assert code == 1
-        assert verdict == (
-            "previous-release: FAIL (manifest: kind = 'git' needs start = [...], "
-            "the release's own command)"
-        )
-
-    def test_nothing_named_or_no_relational_store_is_not_applicable(
-        self, releases: Releases
-    ) -> None:
-        assert _check(releases.nullable, None)[1][0] == (
-            "previous-release: N/A (no previous release named)"
-        )
-        code, (verdict, *_) = _check(
-            releases.nullable, _image(releases, _SERVE), POSTGRES_ENABLED="false"
-        )
-        assert (code, verdict) == (0, "previous-release: N/A (no relational store)")
-
     def test_an_image_that_cannot_be_had_is_blocked_and_a_tag_is_refused(
         self, releases: Releases
     ) -> None:
@@ -345,6 +325,23 @@ class TestThePreviousReleaseCheck:
             "previous-release: FAIL (manifest: image must be pinned as <name>@sha256:<digest>, "
             "not a tag)",
         )
+
+
+def test_manifest_and_stateless_verdicts_do_not_require_a_database(tmp_path: Path) -> None:
+    project = tmp_path / "service"
+    project.mkdir()
+    copy_checkout(_REPO_ROOT, project)
+    (project / "scripts/check_previous_release.py").write_text(recipe_script(), "utf-8")
+    manifest = 'kind = "git"\ncommit = "' + "1" * 40 + '"\nmigrate = ["true"]\n'
+    code, (verdict, *_) = _check(project, manifest)
+    assert code == 1
+    assert verdict == (
+        "previous-release: FAIL (manifest: kind = 'git' needs start = [...], "
+        "the release's own command)"
+    )
+    assert _check(project, None)[1][0] == "previous-release: N/A (no previous release named)"
+    code, (verdict, *_) = _check(project, manifest, POSTGRES_ENABLED="false")
+    assert (code, verdict) == (0, "previous-release: N/A (no relational store)")
 
 
 def test_failed_push_only_removes_owned_resources(
