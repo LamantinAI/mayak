@@ -19,6 +19,7 @@ and let each row's check tell you whether your copy already has the change. Port
 
 | since | pull requests | what the batch was |
 |---|---|---|
+| 1.4.0 | [Release notes](releases/1.4.0.md) | Installed packages locate runtime resources, the template exercises HTTP routes without PostgreSQL, and write examples use an independent reader. See **Porting the 1.4.0 changes** below. |
 | 1.3.9 | [Release notes](releases/1.3.9.md) | Bootstrap preserves product files, verification checks execution evidence, and logging and rollback tests isolate their outputs. See **Porting the 1.3.9 changes** below. |
 | 1.3.8 | reliable `make verify` PostgreSQL profile enforcement & actual pytest execution summaries (A1), atomic `prepend_trace_summary` preserving raw bytes (A2), monotonic UTC `updated_at` & deterministic `id DESC` list tie-break & PATCH contract (A3), collision-safe OpenAPI error envelope schemas (A4), cancellation- and logger-resilient bounded shutdown cleanup (A5), live LLM HTTP-200 error payload & non-assistant reply rejection + streaming note (A6) | **Porting the 1.3.8 changes** below; check renamed copies of the reference vertical in your verticals for A3. |
 | 1.3.7 | JSON dependency migration (meteorjson and a refreshed LangSmith lock), root-mismatch guard in full migration validator (A01), isolated-clone template mutation runner with separate `--record` candidate output (A02), telemetry-resilient per-attempt LLM logging (B03), class-based logging context managers with closable root-scoped exception deduplication (B04), consistent multi-root HTTP trace summary binding and incomplete-with-error rendering (A04) | **Porting the 1.3.7 changes** below; A02 is template-only (do not port when `scripts/run_mutations.py` was removed). |
@@ -40,6 +41,28 @@ and let each row's check tell you whether your copy already has the change. Port
 
 A pull request to the template that changes what a service inherits adds its row here, and its
 lines below, in the same pull request.
+
+## Porting the 1.4.0 changes
+
+Compare `git diff v1.3.9 v1.4.0` in the template. This release adds no schema migrations.
+
+1. Port the Hatch wheel settings in `pyproject.toml` together with the resource lookup in
+   `project/core/config_runtime.py` and `project/infrastructure/api/endpoints/health.py`.
+   Keep the service's package name, version and dependency choices. Update the lockfile with
+   `uv lock`. Check that the wheel contains the manifest, environment sample, prompts and
+   the service's Alembic revisions. Keep local secrets out of the wheel.
+2. Install the wheel into an empty virtual environment. From outside the checkout, compare the
+   reported application version with the distribution version and start the application
+   without a prompt directory override. Verify readiness and a product operation. Migrate
+   PostgreSQL separately using the service's deployment tooling. When rolling back to a
+   1.3.9-based wheel, retain an explicit `AGENT_PROMPTS_DIR` if needed.
+3. For services using the worked example, adapt the HTTP and database tests to the routes
+   actually registered in that service. In an extracted scaffold, update the examples under
+   `.agents/skills/add-vertical/scaffold/` in place. Keep product routes and migrations.
+   Run the service's own profile with `make verify` and a base commit that predates the port.
+4. If adopting the comment guidance, edit `docs/agent_rules.md` and run
+   `make refresh-agent-docs`. Review the short write-testing guidance in
+   `.agents/skills/add-vertical/SKILL.md` alongside the examples.
 
 ## Porting the 1.3.9 changes
 

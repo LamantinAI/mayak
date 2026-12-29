@@ -5,7 +5,6 @@ import asyncio
 import time
 from datetime import datetime, timezone
 from functools import cache
-from pathlib import Path
 from typing import Any, Literal, cast
 
 from alembic.script import ScriptDirectory
@@ -18,6 +17,7 @@ from project.application.dtos import (
     HealthResponse,
 )
 from project.core.config import APP_VERSION
+from project.core.config_runtime import RESOURCE_ROOT
 from project.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -44,8 +44,7 @@ _SAFE_DATABASE_MESSAGES = frozenset(
     }
 )
 
-# alembic/ beside the package: where a checkout has it and where the image copies it (Dockerfile).
-_MIGRATIONS_DIR = Path(__file__).resolve().parents[4] / "alembic"
+_MIGRATIONS_DIR = RESOURCE_ROOT / "alembic"
 
 # Wall-clock budget for the readiness DB probe; bounds /health/ready latency
 # so a half-open TCP connection cannot stall the probe past k8s timeoutSeconds.

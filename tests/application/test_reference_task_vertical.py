@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import String, Table
 
 from project.application.reference_task_dtos import (
@@ -175,6 +176,37 @@ def test_the_title_bound_is_the_width_of_the_column() -> None:
 
     assert MAX_TITLE_LENGTH == 200
     assert isinstance(column, String) and column.length == MAX_TITLE_LENGTH
+
+
+# Exercise HTTP mapping without a database. The port records requests but never
+# persists anything. Only the PostgreSQL suite can prove the committed effect.
+async def test_reference_http_contract_without_storage(fastapi_app: FastAPI) -> None:
+    port = _Port(_STORED)
+    fastapi_app.state.services["reference_task_service"] = _service(port)
+    path = f"/reference-tasks/{_STORED.id}"
+    async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as api:
+        created = await api.post("/reference-tasks", json={"title": "New"})
+        assert created.status_code == 201
+        assert created.json()["id"] == port.writes[0][0].id
+        assert port.writes[0][0].title == "New"
+        item = await api.get(path)
+        assert item.status_code == 200 and item.json()["details"] == _STORED.details
+        cleared = await api.patch(path, json={"details": None})
+        assert cleared.status_code == 200 and cleared.json()["details"] is None
+        assert cleared.json()["title"] == _STORED.title
+        assert port.writes[1][0].details is None and port.writes[1][1] == _STORED.updated_at
+        listing = await api.get("/reference-tasks")
+        assert listing.status_code == 200 and listing.json() == {"count": 0, "items": []}
+
+
+async def test_disabled_reference_routes_are_unavailable(app_without_postgres: FastAPI) -> None:
+    transport = ASGITransport(app=app_without_postgres)
+    async with AsyncClient(transport=transport, base_url="http://test") as api:
+        path = f"/reference-tasks/{_STORED.id}"
+        assert (await api.get("/reference-tasks")).status_code == 404
+        assert (await api.post("/reference-tasks", json={"title": "New"})).status_code == 404
+        assert (await api.get(path)).status_code == 404
+        assert (await api.patch(path, json={"details": None})).status_code == 404
 
 
 class TestWiring:

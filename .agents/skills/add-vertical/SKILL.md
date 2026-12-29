@@ -120,6 +120,11 @@ next file supplies; it formats what you changed. `make quality-gates` once the s
 7. Unit tests. A rule that reads the date gets it as an argument or from an injected clock, and
    its test names a fixed moment (`date(2026, 1, 31)`), never today's: two products made from this
    template shipped tests that went red once the calendar moved on.
+   For writes, adapt the PATCH example in `tests/db/test_reference_tasks_api.py` to what can
+   silently go wrong. Check the stored effect and a nearby record before the next write.
+   A separate reader sees committed state. For visibility during a transaction, see
+   `tests/db/test_postgres_concurrency_recipe.py`. When a format changes, try an old record
+   through its reader.
 8. `make verify`.
 
 Describe what the new vertical does for the product only in `PROJECT.md`.

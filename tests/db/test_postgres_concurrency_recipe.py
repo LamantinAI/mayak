@@ -29,6 +29,7 @@ async def test_one_insert_wins_and_the_other_is_an_http_conflict(
             await connection.execute("INSERT INTO recipe_room VALUES (1)")
         app = FastAPI()
         ready = asyncio.Barrier(2)
+        projection = "SELECT room_id, lower(slot), upper(slot) FROM recipe_booking"
 
         @app.post("/rooms/{room_id}/bookings", status_code=201)
         async def book(room_id: int) -> dict[str, int]:
@@ -46,13 +47,21 @@ async def test_one_insert_wins_and_the_other_is_an_http_conflict(
                             "INSERT INTO recipe_booking VALUES (%s, int4range(10, 11, '[)'))",
                             (room_id,),
                         )
+                        # Only this transaction can see the provisional booking.
+                        pending = await connection.execute(projection)
+                        assert await pending.fetchall() == [(room_id, 10, 11)]
+                        outside = await reader.execute(projection)
+                        assert await outside.fetchall() == []
                 except ExclusionViolation as error:
                     if error.diag.constraint_name != "recipe_no_overlap":
                         raise
                     raise HTTPException(status_code=409, detail="overlapping booking") from error
             return {"room_id": room_id}
 
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async with (
+            db_pool.connection() as reader,
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+        ):
             first, second = await asyncio.wait_for(
                 asyncio.gather(
                     client.post("/rooms/1/bookings"),
@@ -60,7 +69,11 @@ async def test_one_insert_wins_and_the_other_is_an_http_conflict(
                 ),
                 timeout=10,
             )
-        assert sorted((first.status_code, second.status_code)) == [201, 409]
+            assert sorted((first.status_code, second.status_code)) == [201, 409]
+            replies = {r.status_code: r.json() for r in (first, second)}
+            assert replies == {201: {"room_id": 1}, 409: {"detail": "overlapping booking"}}
+            committed = await reader.execute(projection)
+            assert await committed.fetchall() == [(1, 10, 11)]
         async with db_pool.connection() as connection:
             result = await connection.execute("SELECT count(*) FROM recipe_booking")
             assert await result.fetchone() == (1,)

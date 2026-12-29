@@ -240,40 +240,55 @@ async def test_job_title_http_conflict_and_lossless_details(
 async def test_two_field_patch_round_trips_independently(
     fastapi_app: FastAPI, db_pool: AsyncConnectionPool
 ) -> None:
-    async with _serve(fastapi_app, ReferenceTaskRepository(db_pool)) as client:
-        item = (
-            await client.post("/reference-tasks", json={"title": "First", "details": "old"})
-        ).json()
-        await client.post("/reference-tasks", json={"title": "Taken"})
-        path = f"/reference-tasks/{item['id']}"
-        for body, code, details in [
-            ({"status": "in_progress", "details": "new"}, 200, "new"),
-            ({"status": None, "details": "bad"}, 422, "new"),
-            ({"title": "Taken", "details": "bad"}, 409, "new"),
-            ({"details": None}, 200, None),
-            ({"title": "Second"}, 200, None),
+    # Hold a different session across the requests. A pool checkout after each request
+    # could return the very connection that did the write.
+    async with (
+        db_pool.connection() as reader,
+        _serve(fastapi_app, ReferenceTaskRepository(db_pool)) as client,
+    ):
+        created = await client.post("/reference-tasks", json={"title": "First", "details": "old"})
+        other = await client.post("/reference-tasks", json={"title": "Taken"})
+        assert created.status_code == other.status_code == 201
+        key, neighbor = created.json()["id"], other.json()["id"]
+        assert key != neighbor
+        stamp = datetime.fromisoformat(created.json()["updated_at"])
+        for body, code, title, details in [
+            ({"status": "in_progress", "details": "new"}, 200, "First", "new"),
+            ({"status": None, "details": "bad"}, 422, "First", "new"),
+            ({"title": "Taken", "details": "bad"}, 409, "First", "new"),
+            ({"details": None}, 200, "First", None),
+            ({"details": None}, 200, "First", None),
+            ({"title": "Second"}, 200, "Second", None),
         ]:
-            response = await client.patch(path, json=body)
+            response = await client.patch(f"/reference-tasks/{key}", json=body)
             assert response.status_code == code
+            reply = response.json()
             if code == 200:
-                assert datetime.fromisoformat(
-                    response.json()["updated_at"]
-                ) > datetime.fromisoformat(item["updated_at"])
-                item = response.json()
-            async with db_pool.connection() as conn:
-                row = await (
-                    await conn.execute(
-                        "SELECT title,details,status,updated_at FROM reference_tasks WHERE id=%s",
-                        (item["id"],),
-                    )
-                ).fetchone()
-            assert row == (
-                item["title"],
-                details,
-                "in_progress",
-                datetime.fromisoformat(item["updated_at"]),
+                assert (reply["id"], reply["title"], reply["details"], reply["status"]) == (
+                    key,
+                    title,
+                    details,
+                    "in_progress",
+                )
+                updated = datetime.fromisoformat(reply["updated_at"])
+                assert updated > stamp
+                stamp = updated
+            else:
+                assert reply["error"]["status_code"] == code
+
+            rows = await reader.execute(
+                "SELECT id::text,title,details,status,updated_at FROM reference_tasks ORDER BY title"
             )
-            assert item["details"] == details
+            assert await rows.fetchall() == [
+                (key, title, details, "in_progress", stamp),
+                (
+                    neighbor,
+                    "Taken",
+                    None,
+                    "pending",
+                    datetime.fromisoformat(other.json()["updated_at"]),
+                ),
+            ]
 
 
 async def test_default_status_matches_metadata(db_pool: AsyncConnectionPool) -> None:
