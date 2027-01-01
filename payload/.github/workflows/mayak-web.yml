@@ -1,0 +1,67 @@
+name: Web
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.read.outputs.api }}
+      postgres: ${{ steps.read.outputs.postgres }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
+          api = bool(json.loads(Path("web/operations.json").read_text()))
+          pg = json.loads(Path("docs/project_context.json").read_text())["database"] == "postgres"
+          print("api=" + str(api).lower())
+          print("postgres=" + str(api and pg).lower())
+          PY
+  browser:
+    needs: profile
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: ${{ needs.profile.outputs.postgres == 'true' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: ${{ github.run_id }}
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 3s --health-timeout 5s --health-retries 10
+    env:
+      POSTGRES_ENABLED: ${{ needs.profile.outputs.postgres }}
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${{ github.run_id }}
+      POSTGRES_HOST: 127.0.0.1
+      SERVER_HOST: 127.0.0.1
+      SERVER_PORT: "8000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: make init-project
+      - name: Check consumed API, Web Python tools and required scenarios
+        run: uv run python -m web.check contract
+      - working-directory: web
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium
+      - run: |
+          if [ "${{ needs.profile.outputs.api }}" = true ]; then
+            export WEB_API=http://127.0.0.1:8000
+            make migrate
+            .venv/bin/python -m project.launcher.main &
+            server=$!
+            trap 'kill "$server" 2>/dev/null || true' EXIT
+            curl -fsS --retry 20 --retry-connrefused "$WEB_API/health/ready"
+          fi
+          uv run python -m web.check full

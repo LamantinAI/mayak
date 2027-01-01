@@ -1,0 +1,78 @@
+name: Mayak Web compatibility
+on: [push]
+permissions:
+  contents: read
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    env:
+      CORE_REVISION: 603671144b891eb0ed2fc058d7a0467d2f0ccdc4
+      WEB_VERSION: '0.1.5'
+      WEB_SHA256: e87e27a76859cc0ba3827de1ae655b18c54cf0a2fcb7dc1b84dbbfd6efb10898
+      POSTGRES_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kit
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CORE_REVISION }}
+          path: core
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Reproduce archive and check license files
+        working-directory: kit
+        run: |
+          set -euo pipefail
+          python build.py "$RUNNER_TEMP/dist"
+          python -m unittest discover -s tests -v
+          python -m unittest payload.web.test_contract
+          python tests/runtime.py
+          archive="$RUNNER_TEMP/dist/mayak-web-$WEB_VERSION.pyz"
+          echo "$WEB_SHA256  $archive" | sha256sum --check
+          echo "WEB_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Create a service from the exact 1.5.0 candidate
+        run: |
+          set -euo pipefail
+          test "$(git -C core rev-parse HEAD)" = "$CORE_REVISION"
+          mkdir product
+          git -C core archive HEAD | tar -xf - -C product
+          cd product
+          git init -q
+          git config user.name "Mayak CI"
+          git config user.email "ci@localhost"
+          git add -A && git commit -qm "Template"
+          make bootstrap NAME="Web Smoke" DOMAIN="Test product" DB=none
+          test ! -e web && test ! -e scripts/template_identity.py
+          git add -A && git commit -qm "Initialize product"
+      - name: Attach, verify versions and preserve changes on repeat
+        working-directory: product
+        run: |
+          set -euo pipefail
+          make add-web
+          python - <<'PY'
+          import json, os, tomllib
+          from pathlib import Path
+          marker = json.loads(Path(".mayak-web.json").read_bytes())
+          assert marker == {"backend":"1.5.0","version":os.environ["WEB_VERSION"],"sha256":os.environ["WEB_SHA256"]}
+          assert tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"] == "0.1.0"
+          PY
+          git add -A && git commit -qm "Attach client"
+          echo '// Local edit' >> web/src/App.tsx
+          make add-web
+          grep -F 'Local edit' web/src/App.tsx
+          if make add-web WEB_VERSION=0.1.4; then exit 1; fi
+          git diff --exit-code HEAD -- pyproject.toml uv.lock .mayak-web.json
+      - name: Exercise the built UI in Chromium
+        working-directory: product
+        run: |
+          (cd web && npm ci --ignore-scripts && npx --no-install playwright install --with-deps chromium)
+          make verify-web
+          uv run python -m web.check contract
