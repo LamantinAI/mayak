@@ -22,6 +22,8 @@ the kernel infrastructure that every project built on top of it inherits:
   so the kernel boots and CI runs deterministically without a real provider.
 - Mayak AI tooling: validators (`scripts/validate_*.py`), doctor
   (`scripts/doctor_ai_context.py`), and skills under `.agents/skills/`.
+- An optional [Web attachment](docs/recipes/web.md) for product repositories. Browser tooling
+  and the UI skill are installed only when a product needs them.
 
 Beyond health checks the kernel exposes one worked example. Concrete features
 (chat, RAG, agentic pipelines, CRUD APIs, …) are added by **verticals** on top of

@@ -7,6 +7,7 @@ itself. One document holds the rules either way — ADR-011.
 
 Start here:
 - **New service.** Create a repository with GitHub’s template action, then run `make bootstrap NAME="Service Name" DOMAIN="What it does" DB=postgres` (or `DB=none`). Bootstrap checks readiness and leaves the result for review.
+- **Browser UI.** For a screen, website, redesign or visual fix, start with `docs/recipes/web.md`. When attached, use the project skill `mayak-web`. API-only work needs no client.
 - **New feature.** Start with `.agents/skills/add-vertical`. For PostgreSQL, copy the twelve files and shared wiring of the reference vertical. For smaller changes, use the stateless or mock LLM recipe.
 - **Fix or continue a service.** Read `PROJECT.md`, run `make init-project` if needed, then `make db-up-worktree` when the service uses PostgreSQL. Use `make gate-fast` while editing and `make verify` before handoff.
 

@@ -47,6 +47,14 @@ bootstrap: export MAYAK_PROJECT_DB := $(value DB)
 bootstrap: ## Scaffolding | Initialize and check a new service (NAME, DOMAIN, DB=postgres or none)
 	$(UV) run --no-project python -m scripts.bootstrap_project --uv "$(UV)"
 
+# Local, independently authenticated release. Pass values as data even for unusual paths.
+.PHONY: add-web
+add-web: export MAYAK_ARCHIVE := $(value WEB_ARCHIVE)
+add-web: export MAYAK_SHA := $(value WEB_SHA256)
+add-web: export MAYAK_VERSION := $(value WEB_VERSION)
+add-web: ## Scaffolding | Attach optional Web (WEB_ARCHIVE, WEB_SHA256, WEB_VERSION)
+	@MAYAK_PYTHON="$$($(UV) run --no-project python -I -c 'import sys; print(sys.executable)')" sh scripts/add_web.sh --project . --archive "$$MAYAK_ARCHIVE" --sha256 "$$MAYAK_SHA" --version "$$MAYAK_VERSION"
+
 install-hooks: ## Scaffolding | Opt in to the repository's Git hooks for all its worktrees
 	git config --local core.hooksPath .githooks
 

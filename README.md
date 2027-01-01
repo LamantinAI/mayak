@@ -126,6 +126,8 @@ the example afterwards.
 
 ## Checking your work
 
+For a browser interface, follow the [optional Web recipe](docs/recipes/web.md). API services need only the backend tools.
+
 ```sh
 make gate-fast       # Format, lint, types and layer rules while editing
 make verify          # Strict full gate, complete diff coverage and applicable Docker E2E

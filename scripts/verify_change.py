@@ -86,6 +86,31 @@ def _needs_e2e(paths: set[str]) -> bool:
     )
 
 
+def _verify_web(paths: set[str], *, has_base: bool) -> int:
+    marker, check = Path(".mayak-web.json"), Path("web/check.py")
+    # These paths only exist after attachment. Derive them from the package name.
+    package = "mayak-web"
+    anchors = (
+        Path(".github/workflows") / f"{package}.yml",
+        Path(".agents/skills") / package,
+        Path(".claude/skills") / package,
+    )
+    make = Path("Makefile")
+    wired = make.is_file() and "python -m web.check " in make.read_text()
+    client = Path("web/operations.json").is_file() and Path("web/contract.py").is_file()
+    if not (wired or client or any(os.path.lexists(p) for p in (marker, *anchors))):
+        return 0
+    if check.parent.is_symlink() or any(p.is_symlink() or not p.is_file() for p in (marker, check)):
+        print("verify: BLOCKED — incomplete Web installation (.mayak-web.json, web/check.py)")
+        return 3
+    # The installed client owns the list of paths requiring a browser.
+    changes = json.dumps(sorted(paths) if has_base else None)
+    result = subprocess.run(
+        [sys.executable, "-m", "web.check", "changed"], input=changes, text=True
+    )
+    return result.returncode
+
+
 def needs_e2e(base: str) -> bool:
     return _needs_e2e(_working_diff(base)[1])
 
@@ -519,6 +544,8 @@ def main() -> int:
         declared_db, pg_enabled, pg_source, conflict_status = _check_database_profile_conflict(root)
         if conflict_status:
             return conflict_status
+        if web_status := _verify_web(paths, has_base=base is not None):
+            return web_status
         status = _preflight_database()
         if status:
             return status

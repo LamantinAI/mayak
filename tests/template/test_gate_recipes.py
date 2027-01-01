@@ -361,7 +361,8 @@ class TestDocumentedTargetsRunWithoutAPrompt:
         # target that should stay behind a prompt belongs in the exemption tuple below with the
         # reason written down — not silently absent from one of the two lists.
         # Project conversion and Git configuration are explicit opt-ins.
-        exempt_from_pre_approval = ("bootstrap", "init-project", "install-hooks")
+        # add-web executes a separately distributed release, even with its digest pinned.
+        exempt_from_pre_approval = ("bootstrap", "init-project", "install-hooks", "add-web")
         makefile = (_REPO_ROOT / "Makefile").read_text(encoding="utf-8")
         settings = json.loads(
             (_REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")
@@ -376,6 +377,7 @@ class TestDocumentedTargetsRunWithoutAPrompt:
             if (match := re.match(r"Bash\(make ([a-z0-9-]+)", rule))
         }
 
+        assert "add-web" in documented and "add-web" not in approved
         assert documented, "no target carries a help annotation"
         missing = sorted(documented - approved - set(exempt_from_pre_approval))
         assert missing == [], (

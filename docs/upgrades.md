@@ -19,6 +19,7 @@ and let each row's check tell you whether your copy already has the change. Port
 
 | since | pull requests | what the batch was |
 |---|---|---|
+| 1.5.0 | [Release notes](releases/1.5.0.md) | Optional Web client, scoped verification and smaller bootstrapped projects. See **Porting the 1.5.0 changes** below. |
 | 1.4.0 | [Release notes](releases/1.4.0.md) | Installed packages locate runtime resources, the template exercises HTTP routes without PostgreSQL, and write examples use an independent reader. See **Porting the 1.4.0 changes** below. |
 | 1.3.9 | [Release notes](releases/1.3.9.md) | Bootstrap preserves product files, verification checks execution evidence, and logging and rollback tests isolate their outputs. See **Porting the 1.3.9 changes** below. |
 | 1.3.8 | reliable `make verify` PostgreSQL profile enforcement & actual pytest execution summaries (A1), atomic `prepend_trace_summary` preserving raw bytes (A2), monotonic UTC `updated_at` & deterministic `id DESC` list tie-break & PATCH contract (A3), collision-safe OpenAPI error envelope schemas (A4), cancellation- and logger-resilient bounded shutdown cleanup (A5), live LLM HTTP-200 error payload & non-assistant reply rejection + streaming note (A6) | **Porting the 1.3.8 changes** below; check renamed copies of the reference vertical in your verticals for A3. |
@@ -41,6 +42,23 @@ and let each row's check tell you whether your copy already has the change. Port
 
 A pull request to the template that changes what a service inherits adds its row here, and its
 lines below, in the same pull request.
+
+## Porting the 1.5.0 changes
+
+No database migration is required. API services can keep their existing layout. Preserve the
+product version, configuration, migration history and original template provenance.
+
+For an existing service generated from 1.4.0 or 1.3.9, use the external launcher in the
+[Web recipe](recipes/web.md). This works without importing bootstrap or extraction scripts.
+If porting the new verification entry point too, bring over the optional Web helper and its
+call in scripts/verify_change.py together. Use a compatible client that handles the changed
+mode. Remove the fallback web-auto dependency only after confirming the hook works. Test an
+API change with a comparison base and a UI change that runs a real browser. The independent
+Web workflow should run in the product repository after attachment.
+
+Commit the attachment separately. To roll it back, preserve application changes and local
+files, revert that commit and verify the backend against the same data. The recipe covers
+leftover client files and reattachment. Template-only files belong to first-time setup.
 
 ## Porting the 1.4.0 changes
 

@@ -106,3 +106,7 @@ dev_setup.sh
 docker-compose.postgres.yml
 
 .mayak-postgres-port*
+
+# The optional client ships independently.
+web/
+.mayak-web.json
